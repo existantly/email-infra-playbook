@@ -1,0 +1,13 @@
+# Read only. The websites a relay serves.
+- name: Websites on the relays (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: List
+      ansible.builtin.shell: ls /etc/nginx/sites-available | paste -sd' '
+      register: out
+      changed_when: false
+    - name: Sites
+      ansible.builtin.debug:
+        msg: "SITES {{ inventory_hostname }} {{ out.stdout }}"

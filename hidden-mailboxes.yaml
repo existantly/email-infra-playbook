@@ -1,0 +1,34 @@
+# Mailcow only lists a mailbox that has a row in its quota table. Shows the ones that miss it.
+# Read only, unless fix_domain is given: then that domain's mailboxes get the empty row Mailcow
+# gives every new mailbox, so the app can see them and remove them.
+- name: Mailboxes the mail server does not list
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell: |
+        m=$(docker ps --format '{{ "{{.Names}}" }}' | grep mysql-mailcow | head -1)
+        docker exec -i "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'Q' | tr '\t\n' ' ;'
+        select m.username, m.created from mailbox m left join quota2 q on q.username=m.username where q.username is null order by 1 limit 40;
+        Q
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - name: Hidden
+      ansible.builtin.debug:
+        msg: "HIDDEN {{ inventory_hostname }} [{{ out.stdout }}]"
+    - name: Give them their empty row
+      when: fix_domain is defined and fix_domain is match('^[a-z0-9.-]+$')
+      ansible.builtin.shell: |
+        m=$(docker ps --format '{{ "{{.Names}}" }}' | grep mysql-mailcow | head -1)
+        docker exec -i "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'Q'
+        insert into quota2 (username, bytes, messages) select m.username, 0, 0 from mailbox m left join quota2 q on q.username=m.username where q.username is null and m.domain='{{ fix_domain }}';
+        select row_count();
+        Q
+      args: {executable: /bin/bash}
+      register: fix
+    - name: Fixed
+      when: fix_domain is defined
+      ansible.builtin.debug:
+        msg: "FIXED {{ fix.stdout }}"
