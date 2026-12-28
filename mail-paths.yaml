@@ -1,0 +1,23 @@
+# Read only. Where mail goes: the main relay's routes, and mail each relay really sent out.
+- name: Mail paths (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell: |
+        export LC_ALL=C
+        f=/etc/postfix/relay_by_sender
+        if [ -s $f ]; then
+          echo "azure=$(grep -vc '^#' $f) not_azure=$(grep -v '^#' $f | grep -v azurecomm | awk 'NF{print $1}' | sed 's/^@//' | paste -sd,)"
+          echo "default=[$(postconf -h relayhost)] transport=[$(postconf -h default_transport)]"
+        else
+          l=$(ls -t /var/log/mail.log* 2>/dev/null)
+          echo "sent=$(zgrep -h 'status=sent' $l | grep -vc 'relay=local\|relay=none') from=$(zgrep -h ' from=<' $l | grep -oE 'from=<[^>]*@[^>]+' | sed 's/.*@//' | sort | uniq -c | sort -rn | head -4 | awk '{print $2":"$1}' | paste -sd,) last=$(zgrep -h 'status=sent' $(echo "$l" | head -2) | grep -v 'relay=local' | cut -c1-15 | sort | tail -1) logs_from=$(zcat -f $(echo "$l" | tail -1) | head -1 | cut -c1-15)"
+        fi
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - name: Paths
+      ansible.builtin.debug:
+        msg: "PATHS {{ inventory_hostname }} {{ out.stdout_lines | join(' ') }} END"
