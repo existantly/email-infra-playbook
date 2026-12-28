@@ -1,0 +1,23 @@
+# Read only. Whether mailboxes can log in and mail is going out, last 10 minutes. Counts only.
+- name: Is the mail working (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Count
+      ansible.builtin.shell: |
+        export LC_ALL=C
+        cd /opt/mailcow-dockerized
+        c=$(docker compose ps --services --filter status=running | sort | paste -sd' ')
+        d=$(docker compose logs --no-log-prefix --since 10m dovecot-mailcow 2>/dev/null)
+        p=$(docker compose logs --no-log-prefix --since 10m postfix-mailcow 2>/dev/null)
+        n() { echo "$1" | grep -ciE "$2"; }
+        echo "MAIL {{ inventory_hostname }} logins $(n "$d" 'Login: user') refused $(n "$d" 'auth failed|authentication failure') sent $(n "$p" 'status.sent') deferred $(n "$p" 'status.deferred') bounced $(n "$p" 'status.bounced') smtp_refused $(n "$p" 'SASL .* authentication failed') queue $(docker compose exec -T postfix-mailcow postqueue -p 2>/dev/null | grep -cE '^[A-F0-9]{8,}') last_refused $(echo "$d" | grep -iE 'auth failed|authentication failure' | tail -1 | cut -c1-15 | tr ' ' '_')"
+        echo "RUNNING $c"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+      check_mode: false
+    - name: Mail
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
