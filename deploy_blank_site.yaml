@@ -1,0 +1,99 @@
+# Gives domains with no website chosen a blank page with a valid certificate,
+# so visitors never see a warning or another customer's page.
+# Needs: sites = {"<relay ip>": ["domain.com", ...]}. deploy_site.yaml replaces it later.
+- name: Blank page for domains with no website
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    mine: "{{ (sites | default({}))[inventory_hostname] | default([]) }}"
+  tasks:
+    - name: Stop if this relay has no domains to do
+      ansible.builtin.meta: end_host
+      when: mine | length == 0
+
+    - name: Find domains that already have a page
+      ansible.builtin.stat:
+        path: "/var/www/{{ item }}/index.html"
+      loop: "{{ mine }}"
+      register: existing
+
+    - name: Keep only domains with no page yet
+      ansible.builtin.set_fact:
+        todo: "{{ existing.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
+
+    - name: Domains to do here
+      ansible.builtin.debug:
+        msg: "new: {{ todo }} | already have a page, left alone: {{ mine | difference(todo) }}"
+
+    - name: Create the folder
+      ansible.builtin.file:
+        path: "/var/www/{{ item }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: "0755"
+      loop: "{{ todo }}"
+
+    - name: Write the temporary site used to get the certificate
+      ansible.builtin.copy:
+        dest: "/etc/nginx/sites-available/{{ item }}"
+        content: |
+          server {
+              listen 80;
+              server_name {{ item }};
+              root /var/www/{{ item }};
+              location /.well-known/acme-challenge/ { allow all; }
+          }
+        mode: "0644"
+      loop: "{{ todo }}"
+
+    - name: Switch the site on
+      ansible.builtin.file:
+        src: "/etc/nginx/sites-available/{{ item }}"
+        dest: "/etc/nginx/sites-enabled/{{ item }}"
+        state: link
+      loop: "{{ todo }}"
+
+    - name: Check nginx before reloading
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+
+    - name: Get the certificate
+      ansible.builtin.command: >
+        certbot certonly --webroot -w /var/www/{{ item }} -d {{ item }}
+        --cert-name {{ item }} --keep-until-expiring
+        --non-interactive --agree-tos --email admin@{{ item }}
+      args:
+        creates: "/etc/letsencrypt/live/{{ item }}/fullchain.pem"
+      loop: "{{ todo }}"
+
+    - name: Write the blank page
+      ansible.builtin.copy:
+        dest: "/var/www/{{ item }}/index.html"
+        content: '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title></title></head><body></body></html>'
+        owner: www-data
+        group: www-data
+        mode: "0644"
+      loop: "{{ todo }}"
+
+    - name: Write the final site with the certificate
+      ansible.builtin.copy:
+        dest: "/etc/nginx/sites-available/{{ item }}"
+        content: "{{ lookup('ansible.builtin.file', 'vhost.conf') | replace('TEMPLATE_DOMAIN', item) }}\n"
+        mode: "0644"
+      loop: "{{ todo }}"
+
+    - name: Check nginx before the last reload
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Reload nginx with the certificate
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
