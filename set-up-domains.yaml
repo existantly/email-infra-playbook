@@ -1,0 +1,25 @@
+# Sets up many domains at once: signing keys, routes on the main relay, or pages.
+# Needs: work = {"<relay ip>": {...}}, see files/relay_files.py. Safe to repeat.
+- name: Set up domains on the relays
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    mine: "{{ (work | default({}))[inventory_hostname] | default({}) }}"
+    files: "{{ {'index': lookup('file', 'index.html'), 'vhost': lookup('file', 'vhost.conf')} }}"
+  tasks:
+    - name: Stop if this relay has nothing to do
+      ansible.builtin.meta: end_host
+      when: mine | length == 0
+
+    - name: Do it
+      ansible.builtin.command:
+        argv: [python3, "-c", "{{ lookup('file', 'files/relay_files.py') }}"]
+        stdin: "{{ mine | combine(files) | to_json }}"
+      register: out
+      changed_when: false
+      no_log: true
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines | last }}"
