@@ -1,0 +1,23 @@
+# Takes domains we no longer run off every relay in one go, with one reload.
+# Needs: off = ["a.com", ...]. Only looks, unless apply = true. Safe to repeat.
+- name: Take old domains off the relays
+  hosts: all
+  become: true
+  gather_facts: false
+  serial: [1, "100%"]
+  any_errors_fatal: true
+  tasks:
+    - name: Stop if there is no list
+      ansible.builtin.assert:
+        that: (off | default([])) | length > 0
+
+    - name: Clean
+      ansible.builtin.command:
+        argv: [python3, "-c", "{{ lookup('file', 'files/clean_relay.py') }}"]
+        stdin: "{{ {'off': off, 'apply': apply | default(false) | bool} | to_json }}"
+      register: out
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ out.stdout }}"
