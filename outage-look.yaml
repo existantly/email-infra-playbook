@@ -16,7 +16,9 @@
         echo "== kernel problems, previous boot"
         journalctl -b -1 -k --no-pager -p warning --since "{{ since }}" | tail -8 | cut -c1-170
         echo "== out of memory / disk / shutdown words"
-        journalctl -b -1 --no-pager --since "{{ since }}" | grep -ciE "out of memory|oom-kill|no space left|I/O error" || true
+        journalctl -b -1 --no-pager -o short-iso --since "{{ since }}" | grep -iE "out of memory|oom-kill|no space left|I/O error" | sed -E 's/COMMAND=(.{60}).*/COMMAND \1/' | tail -5 | cut -c1-220
+        echo "== by the system itself, same words, since the log cleanup"
+        journalctl -b -1 -k --no-pager --since "2026-12-28 05:00" | grep -ciE "out of memory|oom-kill|no space left|I/O error|segfault|panic|hung task" || true
         journalctl -b -1 --no-pager --since "{{ since }}" | grep -iE "powering off|reboot:|shutting down|systemd-shutdown|power key|Reached target.*(Shutdown|Reboot|Power)" | tail -5 | cut -c1-170
         echo "== logins"
         journalctl -b -1 --no-pager -o short-iso --since "{{ since }}" | grep -E "sudo|Accepted " | tail -8 | cut -c1-200
