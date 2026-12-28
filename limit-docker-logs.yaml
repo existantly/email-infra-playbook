@@ -1,0 +1,74 @@
+---
+# Mail servers only. Compresses old Mailcow container logs into /root/oldlogs,
+# checks each copy, empties the original, then keeps 15 days of logs from there on.
+# No containers are restarted. Runs on one server first, then the rest.
+- name: Compress old Docker logs and keep 15 days
+  hosts: all
+  become: true
+  serial:
+    - 1
+    - "100%"
+  max_fail_percentage: 0
+
+  tasks:
+    - name: Stop if this is not a Mailcow server
+      ansible.builtin.stat:
+        path: /opt/mailcow-dockerized/mailcow.conf
+      register: mailcow_conf
+
+    - name: Leave other servers alone
+      ansible.builtin.meta: end_host
+      when: not mailcow_conf.stat.exists
+
+    - name: Make sure the tools are there
+      ansible.builtin.package:
+        name:
+          - zstd
+          - logrotate
+        state: present
+
+    - name: Keep 15 days of container logs
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/docker-logs
+        mode: "0644"
+        content: |
+          /var/lib/docker/containers/*/*-json.log {
+          daily
+          maxsize 1G
+          rotate 15
+          missingok
+          notifempty
+          compress
+          copytruncate
+          }
+
+    - name: Copy the clean-up script
+      ansible.builtin.copy:
+        src: files/compress-docker-logs.sh
+        dest: /root/compress-docker-logs.sh
+        mode: "0700"
+
+    - name: Disk before
+      ansible.builtin.command: df -h --output=used,avail,pcent /
+      register: disk_before
+      changed_when: false
+
+    - name: Compress, check, then empty the old logs
+      ansible.builtin.command: bash /root/compress-docker-logs.sh
+      async: 7200
+      poll: 20
+      register: cleanup
+      changed_when: "'OK ' in cleanup.stdout"
+      failed_when: "cleanup.rc != 0 or 'FINISHED' not in cleanup.stdout"
+
+    - name: Disk after
+      ansible.builtin.command: df -h --output=used,avail,pcent /
+      register: disk_after
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "before {{ disk_before.stdout_lines[-1] }}"
+          - "after {{ disk_after.stdout_lines[-1] }}"
+          - "{{ cleanup.stdout_lines }}"
