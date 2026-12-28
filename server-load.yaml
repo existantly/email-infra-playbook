@@ -1,6 +1,7 @@
 # Read only. How much memory, disk and processor time each server uses.
 - name: Server load (read only)
   hosts: all
+  become: true
   gather_facts: false
   tasks:
     - name: Measure
@@ -11,7 +12,9 @@
         c=$(nproc)
         l=$(cut -d' ' -f1-3 /proc/loadavg)
         i=$(vmstat 5 3 | tail -1 | awk '{print $15}')
-        echo "$m, $d, cpus $c, load $l, idle $i"
+        s=$(free -m | awk '/Swap/{print $3}')
+        p=$(pgrep -c -x imap || true)
+        echo "$m, $d, cpus $c, load $l, idle $i, swap $s, imap $p"
       register: out
       changed_when: false
       check_mode: false
