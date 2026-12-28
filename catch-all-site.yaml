@@ -1,0 +1,60 @@
+# Safety net: a domain nginx does not know shows nothing, never another customer's page.
+# Without this nginx answers unknown domains with the first site on the relay (alphabetical).
+- name: Unknown domains show nothing
+  hosts: all
+  become: true
+  gather_facts: false
+  serial: [1, "100%"]
+  any_errors_fatal: true
+  tasks:
+    - name: Folder for the placeholder certificate
+      ansible.builtin.file:
+        path: /etc/nginx/catch-all
+        state: directory
+        mode: "0755"
+
+    - name: Placeholder certificate that names no customer
+      ansible.builtin.command: >
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=not-configured"
+        -keyout /etc/nginx/catch-all/key.pem -out /etc/nginx/catch-all/cert.pem
+      args:
+        creates: /etc/nginx/catch-all/cert.pem
+
+    - name: Add the catch-all site
+      ansible.builtin.copy:
+        dest: /etc/nginx/conf.d/00-catch-all.conf
+        mode: "0644"
+        content: |
+          server {
+              listen 80 default_server;
+              listen [::]:80 default_server;
+              listen 443 ssl default_server;
+              listen [::]:443 ssl default_server;
+              server_name _;
+              ssl_certificate /etc/nginx/catch-all/cert.pem;
+              ssl_certificate_key /etc/nginx/catch-all/key.pem;
+              ssl_protocols TLSv1.2 TLSv1.3;
+              return 444;
+          }
+
+    - name: Check nginx
+      ansible.builtin.command: nginx -t
+      register: test
+      changed_when: false
+      ignore_errors: true
+
+    - name: Take it back out if nginx does not accept it
+      ansible.builtin.file:
+        path: /etc/nginx/conf.d/00-catch-all.conf
+        state: absent
+      when: test.rc != 0
+
+    - name: Stop if nginx did not accept it
+      ansible.builtin.fail:
+        msg: "{{ test.stderr_lines }}"
+      when: test.rc != 0
+
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
