@@ -1,0 +1,32 @@
+# Read only. Shows what a relay did with the emails some domains sent.
+# Needs: domains = "a.com b.com". Changes nothing on the server.
+- name: Follow the emails of a few domains (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          for d in {{ domains | regex_replace('[^a-z0-9. -]', '') }}; do
+            echo "## $d"
+            grep -F "@$d" /etc/postfix/relay_by_sender | sed 's/^/map file: /'
+            echo "live map: $(postmap -q "@$d" /etc/postfix/relay_by_sender)"
+            zcat -f $(ls -tr /var/log/mail.log* | tail -4) | awk -v d="@$d>" '
+              { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-Za-z]+:$/ && length($i) > 8) { id = $i; break } }
+              /qmgr/ && index($0, "from=<") && index($0, d) { mine[id] = 1 }
+              /status=/ && (id in mine) {
+                day = substr($0, 1, 10); s = $0; sub(/.*status=/, "", s); split(s, a, " ")
+                n[day " " a[1]]++; last[a[1]] = $0
+              }
+              /NOQUEUE: reject/ && index($0, d) { rej++; lastrej = $0 }
+              END { for (k in n) print k, n[k]; for (k in last) print "last " k ": " substr(last[k], 1, 420); if (rej) print "refused", rej, substr(lastrej, 1, 300) }' | sort
+          done
+      register: out
+      changed_when: false
+      check_mode: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
