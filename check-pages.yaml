@@ -1,0 +1,22 @@
+# Read only. Why a landing page is not finished, and what nginx shows for a domain it does not know.
+- name: Check landing pages (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          export LC_ALL=C
+          nginx -v 2>&1; grep PRETTY /etc/os-release
+          echo "## first site nginx falls back to"; ls /etc/nginx/sites-enabled | head -3; grep -rl default_server /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null
+          echo "## sites: $(ls /etc/nginx/sites-enabled | wc -l)"
+          for f in /etc/nginx/sites-enabled/*; do d=$(basename $f); [ -e /etc/letsencrypt/live/$d/fullchain.pem ] || echo "no certificate: $d | $(grep -oE 'a href="[^"]*"' /var/www/$d/index.html 2>/dev/null | head -1)"; done
+          echo "## last certificate errors"; zgrep -hE 'Domain:|Type:|Detail:|too many|rateLimited|Error' /var/log/letsencrypt/letsencrypt.log* 2>/dev/null | grep -vE 'DEBUG|Traceback' | sort | uniq -c | sort -rn | head -14 | cut -c1-230
+      register: out
+      changed_when: false
+      check_mode: false
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
