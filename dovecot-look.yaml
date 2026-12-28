@@ -1,0 +1,28 @@
+# Read only. What the mailbox login software says. Addresses are hidden.
+- name: Mailbox logins (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell: |
+        export LC_ALL=C
+        cd /opt/mailcow-dockerized
+        hide() { sed -E 's/[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+/MAILBOX/g; s/[=?&]/ /g; s/(session|lip|rip|mpid|TLS)[^,]*,?//g' | cut -c1-210; }
+        docker compose ps --format '{% raw %}{{.Service}} {{.Status}}{% endraw %}' | grep -E 'dovecot|mysql|redis|nginx|php|postfix-mailcow'
+        l=$(docker compose logs --no-log-prefix --since 15m dovecot-mailcow 2>&1)
+        echo "lines $(echo "$l" | wc -l)"
+        echo "== kinds"
+        echo "$l" | sed -E 's/[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+/MAILBOX/g; s/[0-9a-fA-F:.]{7,}/N/g; s/[0-9]+/N/g; s/<[^>]*>//g; s/[=?&]/ /g' | cut -c1-130 | sort | uniq -c | sort -rn | head -14
+        echo "== last"
+        echo "$l" | tail -5 | hide
+        echo "== inside"
+        docker compose exec -T dovecot-mailcow sh -c 'ps aux | grep -cE "[i]map-login"; ps aux | grep -cE "[i]map( |$)|dovecot/imap"; doveadm who 2>/dev/null | wc -l; ls -la /var/vmail 2>/dev/null | wc -l' 2>&1 | hide
+        echo "== listening"; ss -ltn | grep -E ':(993|143|465|587) ' | awk '{print $4}' | paste -sd' '
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+      check_mode: false
+    - name: Dovecot
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
