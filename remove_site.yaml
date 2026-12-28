@@ -1,0 +1,39 @@
+# Takes one domain's landing page, web server settings and certificate off its relay.
+# Needs: domain = "x.com", and a limit (the relay's IP). Safe to repeat.
+- name: Remove a landing page
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    d: "{{ domain | default('') }}"
+  tasks:
+    - name: Stop unless this is a plain domain name and a single relay
+      ansible.builtin.assert:
+        that:
+          - d is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9-]+)+$')
+          - ansible_play_hosts_all | length == 1
+
+    - name: Switch the site off
+      ansible.builtin.file:
+        path: "{{ item }}/{{ d }}"
+        state: absent
+      loop: [/etc/nginx/sites-enabled, /etc/nginx/sites-available]
+
+    - name: Check nginx before reloading
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+
+    - name: Delete the page
+      ansible.builtin.file:
+        path: "/var/www/{{ d }}"
+        state: absent
+
+    - name: Delete the certificate
+      ansible.builtin.command: "certbot delete --cert-name {{ d }} --non-interactive"
+      args:
+        removes: "/etc/letsencrypt/renewal/{{ d }}.conf"
