@@ -18,6 +18,15 @@
         echo "$l" | tail -5 | hide
         echo "== inside"
         docker compose exec -T dovecot-mailcow sh -c 'ps aux | grep -cE "[i]map-login"; ps aux | grep -cE "[i]map( |$)|dovecot/imap"; doveadm who 2>/dev/null | wc -l; ls -la /var/vmail 2>/dev/null | wc -l' 2>&1 | hide
+        echo "== raw file"
+        f=$(docker inspect -f '{% raw %}{{.LogPath}}{% endraw %}' $(docker compose ps -q dovecot-mailcow))
+        ls -la --time-style=full-iso $f* | awk '{print $5, $6, substr($7,1,8), substr($9,length($9)-14)}'
+        echo "empty bytes $(tail -c 60000000 $f | tr -cd '\000' | wc -c)"
+        since=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M)
+        tail -c 6000000 $f | tr -d '\000' | grep -a '"time":"' | awk -F'"time":"' -v s="$since" '$2>=s' > /dev/shm/dl
+        echo "last 5 min lines $(wc -l < /dev/shm/dl) logins $(grep -aci 'Login: user' /dev/shm/dl) refused $(grep -aciE 'auth failed|authentication fail' /dev/shm/dl)"
+        grep -aiE 'auth failed|error|warning' /dev/shm/dl | sed -E 's/[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+/MAILBOX/g; s/[0-9]+/N/g; s/<[^>]*>//g; s/[=?&]/ /g' | cut -c1-150 | sort | uniq -c | sort -rn | head -5
+        rm -f /dev/shm/dl
         echo "== listening"; ss -ltn | grep -E ':(993|143|465|587) ' | awk '{print $4}' | paste -sd' '
       args: {executable: /bin/bash}
       register: out
