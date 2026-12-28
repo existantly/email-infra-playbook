@@ -1,0 +1,20 @@
+# Read only. How much memory, disk and processor time each server uses.
+- name: Server load (read only)
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Measure
+      ansible.builtin.shell: |
+        export LC_ALL=C
+        m=$(free -m | awk '/Mem/{print "mem_used_mb " $3 " of " $2}')
+        d=$(df -BG / | awk 'NR==2{print "disk " $3 " of " $2}')
+        c=$(nproc)
+        l=$(cut -d' ' -f1-3 /proc/loadavg)
+        i=$(vmstat 5 3 | tail -1 | awk '{print $15}')
+        echo "$m, $d, cpus $c, load $l, idle $i"
+      register: out
+      changed_when: false
+      check_mode: false
+    - name: Load
+      ansible.builtin.debug:
+        msg: "LOAD {{ inventory_hostname }} {{ out.stdout }}"
