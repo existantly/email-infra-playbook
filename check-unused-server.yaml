@@ -1,0 +1,44 @@
+# Read only. Shows what a server holds and whether anything uses it, before it is removed.
+# Changes nothing on the server.
+- name: Check whether a server is being used (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look inside
+      ansible.builtin.shell: |
+        export LC_ALL=C
+        s() { echo; echo "## $1"; }
+        s "host"; hostname; uptime; df -h / | tail -1
+        s "last logins"; last -n 8 -w 2>/dev/null | head -8
+        s "open ports"; ss -Hlntup | awk '{print $1,$5,$7}' | sed 's/users:((//' | cut -c1-110 | sort -u
+        s "established connections"; ss -Hnt state established | awk '{print $3,$4}' | sort | uniq -c | sort -rn | head -10
+        s "docker"; command -v docker >/dev/null && docker ps --format '{{ "{{.Names}} {{.Image}} {{.Status}}" }}' | cut -c1-110 || echo none
+        s "web sites"; ls /etc/nginx/sites-enabled 2>/dev/null | head -80; ls /var/www 2>/dev/null | head -80
+        s "certificates"; ls /etc/letsencrypt/live 2>/dev/null | head -80
+        s "dkim domains"; ls /var/lib/opendkim/keys 2>/dev/null | head -80
+        s "web visits, last lines"; cat /var/log/nginx/access.log 2>/dev/null | wc -l; tail -n 5 /var/log/nginx/access.log 2>/dev/null | cut -c1-150
+        s "mail sent (all kept logs)"; zgrep -hc 'status=sent' /var/log/mail.log* 2>/dev/null | paste -sd+ | bc 2>/dev/null; zgrep -h 'status=sent' /var/log/mail.log* 2>/dev/null | tail -n 3 | cut -c1-170
+        s "mail queue"; command -v mailq >/dev/null && mailq 2>/dev/null | tail -1 || echo none
+        s "scheduled jobs"; for u in $(cut -d: -f1 /etc/passwd); do crontab -l -u $u 2>/dev/null | grep -vE '^\s*(#|$)' | sed "s/^/$u: /" | cut -c1-120; done; ls /etc/cron.d
+        s "added services"; systemctl list-units --type=service --state=running --no-legend --plain | awk '{print $1}' | paste -sd' '
+        s "folders in home, root, opt, srv"; for d in /home/* /root /opt /srv; do echo "$d: $(ls -A $d 2>/dev/null | paste -sd' ' | cut -c1-250)"; done
+        s "biggest folders"; du -xh --max-depth=2 / 2>/dev/null | sort -rh | head -12
+        s "files changed in the last 60 days outside system folders"; find /home /root /opt /srv /var/www /etc/nginx -xdev -type f -mtime -60 2>/dev/null | grep -vE '/(\.cache|\.ansible|\.ssh)/' | head -25
+        if command -v docker >/dev/null && docker ps --format '{{ "{{.Names}}" }}' | grep -q mysql-mailcow; then
+          m=$(docker ps --format '{{ "{{.Names}}" }}' | grep mysql-mailcow | head -1)
+          q() { docker exec "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "'"$1"'"' 2>&1 | head -30; }
+          s "mailcow domains"; q "select domain from domain"
+          s "mailcow mailboxes"; q "select count(*) from mailbox"; q "select username, active from mailbox limit 10"
+          s "mailcow saved mail"; du -sh /var/lib/docker/volumes/*vmail-vol* 2>/dev/null
+        fi
+        exit 0
+      args:
+        executable: /bin/bash
+      register: out
+      changed_when: false
+      check_mode: false
+
+    - name: What is inside
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
