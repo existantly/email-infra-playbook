@@ -1,0 +1,22 @@
+# Read only. What a mail server still holds for one domain. Needs: domain
+- name: What is left of a domain (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The domain has to be a plain domain name
+      ansible.builtin.assert:
+        that: domain is match('^[a-z0-9.-]+$')
+    - name: Look
+      ansible.builtin.shell: |
+        m=$(docker ps --format '{{ "{{.Names}}" }}' | grep mysql-mailcow | head -1)
+        q() { docker exec "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "'"$1"'"' 2>&1 | head -5; }
+        echo "boxes: $(q "select count(*), group_concat(distinct concat(ifnull(kind,'?'),'/',active)) from mailbox where domain='{{ domain }}'" | tr '\t\n' '  ')"
+        echo "first: $(q "select username, name, kind, active, created from mailbox where domain='{{ domain }}' limit 3" | tr '\t\n' ' ;')"
+        echo "aliases: $(q "select count(*) from alias where domain='{{ domain }}'")"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - name: Left
+      ansible.builtin.debug:
+        msg: "LEFT {{ out.stdout_lines | join(' | ') }}"
