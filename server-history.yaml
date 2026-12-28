@@ -1,0 +1,23 @@
+# Read only. What each server remembers about its own load: memory kills, restarts, saved load records.
+- name: Server history (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look back
+      ansible.builtin.shell: |
+        export LC_ALL=C
+        k=$(journalctl -k --since '-60 days' --no-pager 2>/dev/null | grep -ciE 'out of memory|oom-kill')
+        f=$(journalctl -k --no-pager -o short-iso 2>/dev/null | head -1 | cut -c1-10)
+        s=$(ls /var/log/sysstat 2>/dev/null | wc -l)
+        a=$(ls /var/log/atop 2>/dev/null | wc -l)
+        u=$(uptime -s | cut -c1-10)
+        t=$(docker ps -q 2>/dev/null | xargs -r docker inspect -f '{{ "{{.RestartCount}}" }}' 2>/dev/null | paste -sd+ | bc 2>/dev/null)
+        echo "oom $k, log_from $f, sysstat $s, atop $a, up_since $u, restarts ${t:-0}"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+      check_mode: false
+    - name: History
+      ansible.builtin.debug:
+        msg: "HISTORY {{ inventory_hostname }} {{ out.stdout }}"
