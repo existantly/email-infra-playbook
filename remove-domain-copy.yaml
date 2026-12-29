@@ -1,0 +1,17 @@
+# Removes a switched-off copy that move-domain-copy.yaml made. Refuses a domain that is live here.
+# Needs: domain, on_server
+- name: Remove a switched-off copy
+  hosts: "{{ on_server }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The domain has to be a plain domain name
+      ansible.builtin.assert:
+        that: domain is match('^[a-z0-9-]+(\.[a-z0-9-]+)+$')
+    - name: Remove
+      ansible.builtin.script: "files/remove_copy.sh {{ domain }}"
+      args: {executable: /bin/bash}
+      register: gone
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ gone.stdout_lines }}"
