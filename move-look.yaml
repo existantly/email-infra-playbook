@@ -1,0 +1,47 @@
+# Read only. How a mail server stores one domain, before moving it. Needs: domain. Never prints passwords.
+- name: Look at a domain's storage (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: The domain has to be a plain domain name
+      ansible.builtin.assert:
+        that: domain is match('^[a-z0-9.-]+$')
+    - name: Look
+      ansible.builtin.shell: |
+        m=$(docker ps --format '{{ "{{.Names}}" }}' | grep mysql-mailcow | head -1)
+        dv=$(docker ps --format '{{ "{{.Names}}" }}' | grep dovecot-mailcow | head -1)
+        rd=$(docker ps --format '{{ "{{.Names}}" }}' | grep redis-mailcow | head -1)
+        q() { docker exec -i "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' 2>&1; }
+        cd $(docker inspect "$m" --format '{{ '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' }}')
+        echo "dir $PWD ver $(git describe --tags 2>/dev/null) $(git log -1 --format=%cs 2>/dev/null)"
+        echo "dovecot $(docker exec "$dv" dovecot --version) image $(docker inspect "$dv" --format '{{ '{{.Config.Image}}' }}')"
+        echo "san $(grep -E '^(ADDITIONAL_SAN|MAILCOW_HOSTNAME|SKIP_LETS_ENCRYPT|SKIP_SOGO|ENABLE_SSL_SNI|MAILCOW_PASS_SCHEME|AUTODISCOVER_SAN)=' mailcow.conf | tr '\n' ' ')"
+        echo "crypt $(docker exec "$dv" doveconf -h plugin/mail_crypt_save_version 2>/dev/null) loc $(docker exec "$dv" doveconf -h mail_location)"
+        echo "tables with rows for it:"
+        echo "select table_name, group_concat(column_name) from information_schema.columns where table_schema=database() and column_name in ('domain','username','address','c_uid','logged_in_as','object','user2','send_as') group by 1" | q | while read t cols; do
+          n=0; w=""
+          for c in $(echo "$cols" | tr ',' ' '); do w="$w or \`$c\`='{{ domain }}' or \`$c\` like '%@{{ domain }}'"; done
+          n=$(echo "select count(*) from \`$t\` where 1=0 $w" | q)
+          [ "$n" != "0" ] && echo "  $t $n"
+        done
+        echo "columns: $(echo "select table_name, md5(group_concat(column_name order by ordinal_position)), count(*) from information_schema.columns where table_schema=database() and table_name in ('domain','mailbox','alias','quota2','user_acl','_sogo_static_view','user_attributes') group by 1" | q | tr '\t\n' ' ;')"
+        echo "mailbox columns: $(echo "select group_concat(column_name) from information_schema.columns where table_schema=database() and table_name='mailbox'" | q)"
+        echo "sogo: $(echo "select table_type, (select count(*) from information_schema.triggers where trigger_schema=database()) from information_schema.tables where table_schema=database() and table_name='_sogo_static_view'" | q)"
+        echo "domain row: $(echo "select domain, aliases, mailboxes, quota, relayhost, backupmx, active, gal from domain where domain='{{ domain }}'" | q)"
+        echo "one box: $(echo "select username, name, mailbox_path_prefix, quota, local_part, domain, attributes, kind, active, authsource, substring_index(password,'}',1) from mailbox where domain='{{ domain }}' limit 1" | q)"
+        echo "relayhosts: $(echo "select id, hostname, active from relayhosts" | q | tr '\t\n' ' ;')"
+        rp=$(grep '^REDISPASS=' mailcow.conf | cut -d= -f2)
+        r() { docker exec -e REDISCLI_AUTH="$rp" "$rd" redis-cli "$@" 2>/dev/null; }
+        echo "redis map: $(r hget DOMAIN_MAP {{ domain }}) dkim: $(r hexists DKIM_PUB_KEYS {{ domain }}) keys: $(r --scan --pattern '*{{ domain }}*' | head -5 | tr '\n' ' ')"
+        first=$(echo "select username from mailbox where domain='{{ domain }}' limit 1" | q)
+        [ -n "$first" ] && docker exec "$dv" doveadm mailbox status -u "$first" 'messages uidvalidity uidnext vsize' '*'
+        echo "size: $(docker exec "$dv" du -sh /var/vmail/{{ domain }} 2>/dev/null)"
+        echo "disk: $(df -h / | tail -1)"
+        true
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - name: Look
+      ansible.builtin.debug:
+        msg: "{{ out.stdout_lines }}"
