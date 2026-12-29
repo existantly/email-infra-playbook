@@ -20,7 +20,7 @@
           when: inventory_hostname == from_server
           ansible.builtin.script: "files/move_out.sh {{ domain }} {{ pack }} {{ ansible_user }}"
           args: {executable: /bin/bash}
-          register: out
+          register: took
         - name: Bring it here
           when: inventory_hostname == from_server
           become: false
@@ -35,7 +35,7 @@
           when: inventory_hostname == to_server
           ansible.builtin.script: "files/move_in.sh {{ domain }} {{ pack }} {{ main_relay }}"
           args: {executable: /bin/bash}
-          register: in
+          register: put
       always:
         - name: Remove the copy in between
           ansible.builtin.file: {path: "{{ pack }}", state: absent}
@@ -46,4 +46,4 @@
           ansible.builtin.file: {path: "{{ pack }}", state: absent}
     - name: Result
       ansible.builtin.debug:
-        msg: "{{ (out.stdout_lines | default([])) + (in.stdout_lines | default([])) }}"
+        msg: "{{ (took.stdout_lines | default([])) + (put.stdout_lines | default([])) }}"
