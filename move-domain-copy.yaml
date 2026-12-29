@@ -1,0 +1,49 @@
+# Copies a domain and its mailboxes from one mail server to another: same passwords, same mail.
+# The old server keeps everything, and the copy is switched off until the domain is pointed at it.
+# Needs: domain, from_server, to_server (ip addresses in the inventory)
+- name: Copy a domain to another mail server
+  hosts: "{{ from_server }},{{ to_server }}"
+  become: true
+  gather_facts: false
+  vars:
+    main_relay: 204.168.180.33
+    pack: "/tmp/move-{{ domain }}.tgz"
+  tasks:
+    - name: Check what was asked
+      ansible.builtin.assert:
+        that:
+          - domain is match('^[a-z0-9-]+(\.[a-z0-9-]+)+$')
+          - from_server != to_server
+    - name: Copy
+      block:
+        - name: Take it out
+          when: inventory_hostname == from_server
+          ansible.builtin.script: "files/move_out.sh {{ domain }} {{ pack }} {{ ansible_user }}"
+          args: {executable: /bin/bash}
+          register: out
+        - name: Bring it here
+          when: inventory_hostname == from_server
+          become: false
+          no_log: true
+          ansible.builtin.fetch: {src: "{{ pack }}", dest: "{{ pack }}", flat: true}
+        - name: Send it to the new server
+          when: inventory_hostname == to_server
+          become: false
+          no_log: true
+          ansible.builtin.copy: {src: "{{ pack }}", dest: "{{ pack }}", mode: '0600'}
+        - name: Put it in
+          when: inventory_hostname == to_server
+          ansible.builtin.script: "files/move_in.sh {{ domain }} {{ pack }} {{ main_relay }}"
+          args: {executable: /bin/bash}
+          register: in
+      always:
+        - name: Remove the copy in between
+          ansible.builtin.file: {path: "{{ pack }}", state: absent}
+        - name: Remove it here too
+          run_once: true
+          delegate_to: localhost
+          become: false
+          ansible.builtin.file: {path: "{{ pack }}", state: absent}
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ (out.stdout_lines | default([])) + (in.stdout_lines | default([])) }}"
