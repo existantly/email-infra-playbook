@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copies one domain out of a mail server. Changes nothing on it.
-# move_out.sh <domain> <package.tgz> <owner>
+# move_out.sh <domain> <package.tgz> <owner> [late]
 set -euo pipefail
 domain=$1 pack=$2 owner=$3
 name() { docker ps --format '{{.Names}}' | grep "$1-mailcow" | head -1; }
@@ -26,9 +26,13 @@ while read -r u; do
   # Saved without this server's own encryption, so the next server can read it
   docker exec "$dove" doveadm -o plugin/mail_crypt_save_version=0 backup -u "$u" "maildir:/tmp/move-out/$u" < /dev/null
 done < "$work/users"
+# Remembers which emails were copied, so later only the new ones are added
+seen=/var/tmp/move-$domain.seen
+(umask 077; while read -r u; do docker exec "$dove" doveadm -o "mail_location=maildir:/tmp/move-out/$u" -f tab fetch -u "$u" 'mailbox guid' all < /dev/null | tail -n +2 | sed "s/^/$u\t/"; done < "$work/users" | sort > "$work/now")
+if [ "${4:-}" = late ]; then comm -13 "$seen" "$work/now" > "$work/late"; else cp "$work/now" "$seen"; : > "$work/late"; fi
 locked=$(docker exec "$dove" sh -c "grep -rlaP '^CRYPTED\x03\x07' /tmp/move-out | wc -l")
 [ "$locked" = 0 ] || { echo "STOP $locked emails are still encrypted"; exit 1; }
 docker cp -q "$dove:/tmp/move-out" "$work/mail"
-(umask 077; tar -C "$work" -czf "$pack" rows.sql shape users mail)
+(umask 077; tar -C "$work" -czf "$pack" rows.sql shape users mail late now)
 chown "$owner" "$pack"
-echo "OUT boxes $(wc -l < "$work/users"), emails $(find "$work/mail" -type f \( -path '*/cur/*' -o -path '*/new/*' \) | wc -l), size $(du -h "$pack" | cut -f1)"
+echo "OUT boxes $(wc -l < "$work/users"), emails $(find "$work/mail" -type f \( -path '*/cur/*' -o -path '*/new/*' \) | wc -l), new since the last copy $(wc -l < "$work/late"), size $(du -h "$pack" | cut -f1)"

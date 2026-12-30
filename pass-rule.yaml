@@ -1,0 +1,13 @@
+# Lets a mail server pass along the logins of domains that moved. The list starts empty, so nothing changes yet.
+# Checks the new setup first and puts the old one back if logins stop. Needs: step = check or install
+- name: Pass logins along
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "step in ['check', 'install']"}
+    - name: Rule
+      ansible.builtin.script: "files/pass_rule.sh {{ step }}"
+      args: {executable: /bin/bash}
+      register: rule
+    - ansible.builtin.debug: {msg: "{{ rule.stdout_lines }}"}

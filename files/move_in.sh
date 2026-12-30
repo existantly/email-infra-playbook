@@ -32,6 +32,7 @@ while read -r u; do
   b=$(docker exec "$dove" doveadm mailbox status -u "$u" "$state" '*' < /dev/null | sort)
   if [ -n "$a" ] && [ "$a" = "$b" ]; then same=$((same + 1)); else differ=$((differ + 1)); fi
 done < "$work/users"
+(umask 077; cp "$work/now" "/var/tmp/move-$domain.seen")
 boxes=$(echo "select count(*) from mailbox where domain='$domain'" | sql)
 echo "IN boxes $boxes, same mail $same, different $differ, addresses $(echo "select count(*) from alias where domain='$domain'" | sql)"
 [ "$differ" = 0 ] && [ "$boxes" = "$(wc -l < "$work/users")" ]

@@ -1,0 +1,82 @@
+# Moves a domain to another mail server while its mailboxes keep using the old server's name.
+# way=on: copy, switch, add what arrived in between. way=off: switch back, bring back what arrived.
+# Nothing is deleted on either server. Needs: domain, old_ip, new_ip, new_name, way
+- name: Check
+  hosts: "{{ old_ip }},{{ new_ip }}"
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - domain is match('^[a-z0-9-]+(\.[a-z0-9-]+)+$')
+          - new_name is match('^[a-z0-9.-]+$')
+          - way in ['on', 'off']
+
+- name: Fresh copy, still switched off
+  import_playbook: move-domain-copy.yaml
+  vars: {from_server: "{{ old_ip }}", to_server: "{{ new_ip }}"}
+  when: way == 'on'
+
+- name: Switch the new server
+  hosts: "{{ new_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: On
+      when: way == 'on'
+      ansible.builtin.script: "files/switch_new.sh on {{ domain }} {{ old_ip }}"
+      args: {executable: /bin/bash}
+      register: n
+    - ansible.builtin.debug: {msg: "{{ n.stdout_lines | default([]) }}"}
+
+- name: Switch the old server
+  hosts: "{{ old_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Pass along
+      ansible.builtin.script: "files/switch_old.sh {{ way }} {{ domain }} {{ new_ip }} {{ new_name }}"
+      args: {executable: /bin/bash}
+      register: o
+    - ansible.builtin.debug: {msg: "{{ o.stdout_lines }}"}
+    - name: Let open connections finish
+      ansible.builtin.wait_for: {timeout: 60}
+      delegate_to: localhost
+      become: false
+
+- name: Add what arrived in between
+  hosts: "{{ old_ip }},{{ new_ip }}"
+  become: true
+  gather_facts: false
+  vars:
+    pack: "/tmp/late-{{ domain }}.tgz"
+    src: "{{ old_ip if way == 'on' else new_ip }}"
+  tasks:
+    - block:
+        - name: Collect
+          when: inventory_hostname == src
+          ansible.builtin.script: "files/move_out.sh {{ domain }} {{ pack }} {{ ansible_user }} late"
+          args: {executable: /bin/bash}
+          register: took
+        - name: Bring it here
+          when: inventory_hostname == src
+          become: false
+          no_log: true
+          ansible.builtin.fetch: {src: "{{ pack }}", dest: "{{ pack }}", flat: true}
+        - name: Send it over
+          when: inventory_hostname != src
+          become: false
+          no_log: true
+          ansible.builtin.copy: {src: "{{ pack }}", dest: "{{ pack }}", mode: '0600'}
+        - name: Add
+          when: inventory_hostname != src
+          ansible.builtin.script: "files/catch_up.sh {{ pack }}"
+          args: {executable: /bin/bash}
+          register: put
+      always:
+        - ansible.builtin.file: {path: "{{ pack }}", state: absent}
+        - run_once: true
+          delegate_to: localhost
+          become: false
+          ansible.builtin.file: {path: "{{ pack }}", state: absent}
+    - ansible.builtin.debug:
+        msg: "{{ (took.stdout_lines | default([])) + (put.stdout_lines | default([])) }}"
