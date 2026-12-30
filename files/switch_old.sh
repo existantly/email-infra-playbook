@@ -1,6 +1,7 @@
 #!/bin/bash
 # On the old server. switch_old.sh on|off <domain> <new server ip> <new server name>
 set -euo pipefail
+exec 9> /var/lock/moved-domains; flock 9 # one at a time, they share one list
 name() { docker ps --format '{{.Names}}' | grep "$1-mailcow" | head -1; }
 db=$(name mysql) dove=$(name dovecot) list=/opt/mailcow-dockerized/data/conf/dovecot/moved/imap
 sql() { docker exec -i "$db" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"'; }
