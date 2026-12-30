@@ -6,6 +6,7 @@
   become: true
   gather_facts: false
   tasks:
+    - ansible.builtin.wait_for_connection: {timeout: 180}
     - ansible.builtin.copy: {src: files/clean_warmup.sh, dest: /usr/local/sbin/clean-warmup, mode: "0700"}
       changed_when: false
     - ansible.builtin.copy: {src: files/our_domains.txt, dest: /usr/local/etc/our_domains.txt, mode: "0644"}
