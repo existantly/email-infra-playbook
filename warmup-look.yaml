@@ -4,6 +4,7 @@
   become: true
   gather_facts: false
   tasks:
+    # warmup_sample.txt: mailbox<tab>its warmup words, one per line
     - ansible.builtin.copy: {src: files/warmup_sample.txt, dest: /tmp/warmup_sample.txt, mode: "0600"}
       changed_when: false
     - ansible.builtin.script: files/warmup_look.sh /tmp/warmup_sample.txt
