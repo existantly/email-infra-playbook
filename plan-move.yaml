@@ -1,0 +1,28 @@
+# Before a server's domains move: space, load and email sizes on both sides. Read only, unless clean=yes,
+# which only removes the working copies of moves that are finished. Needs: domains (with commas), old_ip, new_ip
+- name: Can the domains move
+  hosts: "{{ old_ip }},{{ new_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "domains is match('^[a-z0-9.,-]+$')"}
+    - ansible.builtin.shell: |
+        d=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep dovecot-mailcow | head -1)
+        m=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep mysql-mailcow | head -1)
+        v=$(docker inspect "$d" --format '{% raw %}{{range .Mounts}}{{if eq .Destination "/var/vmail"}}{{.Source}}{{end}}{{end}}{% endraw %}')
+        sql() { docker exec -i "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"'; }
+        if [ "{{ clean | default('no') }}" = yes ] && [ -d "$v/_move" ]; then
+          for x in $(ls "$v/_move"); do
+            # Only when the domain is live here with its own mail, so the working copy is spare
+            [ "$(echo "select count(*) from domain where domain='$x' and active=1" | sql)" = 1 ] && [ -d "$v/$x" ] && rm -rf "$v/_move/$x" "/var/tmp/move-$x" && echo "PLAN cleaned working copy of $x"
+          done
+        fi
+        echo "PLAN free disk $(df -h --output=avail "$v" | tail -1 | tr -d ' '), used $(df --output=pcent "$v" | tail -1 | tr -d ' '), free inodes $(df --output=iavail "$v" | tail -1 | tr -d ' '), load $(cut -d' ' -f1-3 /proc/loadavg), cores $(nproc), free memory $(free -g | awk '/Mem/{print $7}') GB"
+        echo "PLAN working copies $(du -sh "$v/_move" 2>/dev/null | cut -f1), software $(cd /opt/mailcow-dockerized && git log -1 --format=%cs)"
+        for x in $(tr ',' ' ' <<< '{{ domains }}'); do
+          echo "PLAN $x size $(du -sh "$v/$x" 2>/dev/null | cut -f1), boxes $(echo "select count(*) from mailbox where domain='$x'" | sql), forwards $(echo "select count(*) from alias where domain='$x' and address<>goto" | sql)"
+        done
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
