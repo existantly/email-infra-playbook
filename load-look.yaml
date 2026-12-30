@@ -1,0 +1,14 @@
+# Read only. Load, free memory, disk and refused logins right now. Needs: nothing
+- name: How busy is the server
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.shell: |
+        d=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep dovecot-mailcow | head -1)
+        l=$(docker logs --since 5m "$d" 2>&1)
+        echo "LOAD $(hostname) load $(cut -d' ' -f1,2 /proc/loadavg), waiting on disk $(vmstat 1 3 | tail -1 | awk '{print $16}') percent, free GB $(free -g | awk '/Mem/{print $7}'), disk used $(df --output=pcent / | tail -1 | tr -d ' '), logins 5m $(grep -c 'Login: user' <<< "$l"), refused $(grep -ciE 'auth failed|password mismatch' <<< "$l"), slow or errors $(grep -ciE 'timed out|too many|Error:' <<< "$l"), cleaning $(pgrep -fc 'doveadm (expunge|search)')"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
