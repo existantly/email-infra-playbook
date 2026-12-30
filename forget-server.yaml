@@ -1,0 +1,34 @@
+# A mail server is going away. Its address goes back to the hosting company and could end up with someone else,
+# so nothing of ours may trust it any more. Needs: gone_ip, relay_ip (main relay), new_ip (server that took its domains)
+- name: The main relay stops trusting it
+  hosts: "{{ relay_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "gone_ip is match('^[0-9]+([.][0-9]+){3}$')"}
+    - name: Take it off
+      ansible.builtin.shell: |
+        set -euo pipefail
+        f=/etc/postfix/mynetworks; a=$(wc -l < $f); re='^{{ gone_ip | regex_escape }}(/32)?[[:space:]]*$'
+        echo "FORGET listed before $(grep -cE "$re" $f || true), lines $a, other places $(grep -rlF '{{ gone_ip }}' /etc/postfix /etc/opendkim* 2>/dev/null | grep -v '^/etc/postfix/mynetworks' | paste -sd' ')"
+        grep -qE "$re" $f || { echo "FORGET nothing to do"; exit 0; }
+        cp -p $f /root/mynetworks.before-forget; sed -i -E "/$re/d" $f
+        [ $((a - $(wc -l < $f))) = 1 ] && postfix check || { cp -p /root/mynetworks.before-forget $f; echo "STOP put back"; exit 1; }
+        systemctl reload postfix; sleep 5
+        echo "FORGET listed now $(grep -cE "$re" $f || true), lines $(wc -l < $f), relay $(postfix status > /dev/null 2>&1 && echo running || echo NOT RUNNING)"
+      args: {executable: /bin/bash}
+      register: a
+    - ansible.builtin.debug: {msg: "{{ a.stdout_lines }}"}
+
+- name: The new server stops trusting it
+  hosts: "{{ new_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Take it off
+      ansible.builtin.shell: |
+        redis=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep redis-mailcow | head -1); pass=$(grep '^REDISPASS=' /opt/mailcow-dockerized/mailcow.conf | cut -d= -f2-)
+        for k in F2B_WHITELIST WHITELISTED_FWD_HOST; do echo "FORGET $k removed $(docker exec -e REDISCLI_AUTH="$pass" $redis redis-cli hdel $k '{{ gone_ip }}')"; done
+      args: {executable: /bin/bash}
+      register: b
+    - ansible.builtin.debug: {msg: "{{ b.stdout_lines }}"}
