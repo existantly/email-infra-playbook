@@ -1,0 +1,24 @@
+# Read only. Whose sending logins a mail server refuses: ours, or strangers guessing. Counts only. Needs: domains, minutes
+- name: Refused sending logins (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "domains is match('^[a-z0-9.,-]+$')"}
+    - ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | grep -v tls | head -1; }
+        m=$(n mysql); p=$(docker logs --since {{ minutes | int }}m $(n postfix) 2>&1); d=$(docker logs --since {{ minutes | int }}m $(n dovecot) 2>&1)
+        re=$(tr ',' '|' <<< '{{ domains }}' | sed 's/\./\\./g')
+        f=$(grep 'authentication failed' <<< "$p")
+        echo "WHO refused $(grep -c . <<< "$f"), of moved domains $(grep -cE "@($re)" <<< "$f")"
+        docker exec -i $m sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<< "select username from mailbox" 2>/dev/null > /tmp/ub.$$
+        grep -oE 'sasl_username=[^ ,]+' <<< "$f" | cut -d= -f2 | sort -u > /tmp/uf.$$
+        echo "WHO different names tried $(wc -l < /tmp/uf.$$), that exist here $(grep -cxFf /tmp/ub.$$ /tmp/uf.$$)"
+        rm -f /tmp/ub.$$ /tmp/uf.$$
+        echo "WHO different computers $(grep -oE '\[[0-9.]+\]' <<< "$f" | sort -u | wc -l)"
+        echo "WHO sending logins accepted $(grep -c 'sasl_username' <<< "$(grep -v 'authentication failed' <<< "$p")"), of moved domains $(grep -v 'authentication failed' <<< "$p" | grep -E 'sasl_username' | grep -cE "@($re)")"
+        grep -v 'authentication failed' <<< "$p" | grep sasl_username | grep -oE "@($re)" | sort | uniq -c | awk '{print "WHO sent in as " $2 ": " $1}'
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
