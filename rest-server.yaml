@@ -1,0 +1,46 @@
+# Shut-down test for a mail server whose domains have moved. Deletes nothing.
+# look = read only, does anything still depend on it | rest = stop its mail software, a timer starts it again by itself | wake = start it now
+# Needs: old_ip, new_ip, old_name, moved (domains with commas), step, minutes (rest only)
+- name: Shut-down test for a moved server
+  hosts: "{{ old_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that: ["step in ['look', 'rest', 'wake']", "moved is match('^[a-z0-9.,-]+$')", "old_name is match('^[a-z0-9.-]+$')", "minutes | default(15) | int in range(2, 31)"]
+    - name: Do it
+      ansible.builtin.shell: |
+        set -uo pipefail
+        cd /opt/mailcow-dockerized || exit 1
+        up() { docker ps -q --filter name=mailcow | wc -l; }
+        case {{ step }} in
+        look)
+          my=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep mysql-mailcow | head -1)
+          list=$(docker exec -i $my sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<< "select domain from domain" 2>/dev/null)
+          left=$(grep -vxF -f <(tr ',' '\n' <<< '{{ moved }}') <<< "$list" || true)
+          echo "REST domains here $(grep -c . <<< "$list"), not moved yet: ${left:-none}"
+          echo "REST other software: $(docker ps -a --format '{% raw %}{{.Names}}{% endraw %}' | grep -v mailcow | paste -sd' ' | grep . || echo none)"
+          echo "REST scheduled jobs: $({ crontab -l 2>/dev/null; cat /etc/cron.d/* 2>/dev/null; } | grep -vE '^ *(#|$)|^[A-Z_]+=' | wc -l)"
+          for p in 25 143 443 465 587 993; do echo "REST port $p, outside computers connected now: $(ss -Htn state established "( sport = :$p )" | awk '{print $4}' | grep -vE '^(\[?::ffff:)?(172\.|127\.|10\.)' | sort -u | wc -l)"; done
+          for x in $(tr ',' ' ' <<< '{{ moved }}'); do
+            mx=$(dig +short mx $x @1.1.1.1 | awk '{print $2}' | sed 's/\.$//' | paste -sd' ')
+            ips=$(for h in $mx; do dig +short a $h @1.1.1.1; done | paste -sd' '); bad=0
+            for h in $mx $x www.$x mail.$x autodiscover.$x autoconfig.$x; do dig +short a $h @1.1.1.1 | grep -qxF '{{ old_ip }}' && bad=$((bad+1)); done
+            echo "REST $x: mail goes to ${mx:-nothing} at ${ips:-nothing}, addresses still on this server $bad"
+          done
+          echo "REST {{ old_name }} is now at $(dig +short a {{ old_name }} @1.1.1.1)";;
+        rest)
+          n=$(up); [ "$n" -gt 10 ] || { echo "REST STOP the mail software is not fully running, only $n parts"; exit 1; }
+          systemctl stop wake-mail.timer wake-mail.service 2>/dev/null; systemctl reset-failed wake-mail.service 2>/dev/null
+          systemd-run --quiet --unit=wake-mail --on-active={{ minutes | default(15) | int }}m --working-directory=/opt/mailcow-dockerized $(command -v docker) compose start
+          [ "$(systemctl is-active wake-mail.timer)" = active ] || { echo "REST STOP the timer did not start, nothing was stopped"; exit 1; }
+          docker compose stop > /dev/null 2>&1
+          echo "REST off at $(date +%H:%M:%S), $n parts were running, $(up) now, comes back by itself in {{ minutes | default(15) | int }} minutes";;
+        wake)
+          docker compose start > /dev/null 2>&1; systemctl stop wake-mail.timer 2>/dev/null
+          echo "REST on at $(date +%H:%M:%S), $(up) parts running";;
+        esac
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: step != 'look'
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
