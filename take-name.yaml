@@ -14,13 +14,8 @@
         ng=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep nginx-mailcow | head -1)
         f=/opt/mailcow-dockerized/data/conf/nginx/000-old-name.conf
         if [ {{ step }} = undo ]; then rm -f $f; else cat > $f <<'X'
-        server {
-          listen 80; listen [::]:80;
-          server_name {{ old_name }};
-          location ^~ /.well-known/acme-challenge/ { root /web; default_type "text/plain"; try_files $uri @new; }
-          location @new { proxy_pass http://{{ new_ip }}; proxy_set_header Host {{ new_name }}; }
-          location / { return 301 https://$host$request_uri; }
-        }
+        # The built-in site owns this name, so anything it does not find is sent to the new server
+        error_page 404 =302 http://{{ new_name }}$request_uri;
         X
         fi
         if ! docker exec $ng nginx -t > /dev/null 2>&1; then rm -f $f; echo "STOP the web server refused it, taken out again"; exit 1; fi
@@ -40,7 +35,7 @@
         cd /opt/mailcow-dockerized; c=mailcow.conf; [ -e $c.before-names ] || cp -p $c $c.before-names
         # The challenge has to get here through the old name first
         w=data/web/.well-known/acme-challenge; t=check-$RANDOM$RANDOM; mkdir -p $w; echo $t > $w/$t; sleep 2
-        got=$(curl -s --max-time 15 http://{{ old_name }}/.well-known/acme-challenge/$t || true); rm -f $w/$t
+        got=$(curl -sL --max-time 15 http://{{ old_name }}/.well-known/acme-challenge/$t || true); rm -f $w/$t
         [ {{ step }} = undo ] || [ "$got" = "$t" ] || { echo "STOP the old name does not reach this server"; exit 1; }
         now=$(sed -n 's/^ADDITIONAL_SAN=//p' $c | tr ',' '\n' | grep -vx '{{ old_name }}' | grep . || true)
         [ {{ step }} = undo ] || now=$(printf '%s\n%s\n' "$now" '{{ old_name }}' | grep .)
