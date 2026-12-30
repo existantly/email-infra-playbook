@@ -1,0 +1,21 @@
+# Read only. Counts for one moved domain, last N minutes. No addresses. Needs: domain, minutes, reach (server name to test)
+- name: Is the moved domain working
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "domain is match('^[a-z0-9.-]+$') and reach is match('^[a-z0-9.-]+$')"}
+    - name: Count
+      ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
+        d=$(docker logs --since {{ minutes | int }}m $(n dovecot) 2>&1); p=$(docker logs --since {{ minutes | int }}m $(n postfix) 2>&1)
+        c() { grep -E "$2" <<< "$1" | grep -cE "$3" || true; }
+        boxes() { grep -E "$1" <<< "$d" | grep -oE "[A-Za-z0-9._+-]+@{{ domain }}" | sort -u | wc -l; }
+        echo "PASSED here: own logins $(c "$d" 'Login: user' '@{{ domain }}') from $(boxes 'Login: user') boxes, passed along $(c "$d" 'Started proxying' '@{{ domain }}') from $(boxes 'Started proxying') boxes, refused $(c "$d" 'proxy.*(Login failed|Connection failed|timed out)|auth failed' '@{{ domain }}')"
+        echo "PASSED mail: handed over $(c "$p" 'smtp_via_transport_maps|status=sent' 'to=<[^>]*@{{ domain }}>.*relay={{ reach | regex_escape }}'), delivered here $(c "$p" 'status=sent' 'to=<[^>]*@{{ domain }}>.*dovecot'), stuck or refused $(c "$p" 'status=(deferred|bounced)' 'to=<[^>]*@{{ domain }}>'), sent out by it $(c "$p" 'from=<[^>]*@{{ domain }}>' 'qmgr')"
+        echo "PASSED others: logins $(c "$d" 'Login: user' 'user') in all"
+        echo "PASSED reach {{ reach }}: login door $(timeout 8 bash -c '</dev/tcp/{{ reach }}/993' 2>/dev/null && echo open || echo closed), mail door $(timeout 8 bash -c '</dev/tcp/{{ reach }}/25' 2>/dev/null && echo open || echo closed)"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
