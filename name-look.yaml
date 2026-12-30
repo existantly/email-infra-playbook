@@ -1,0 +1,25 @@
+# Read only apart from a tiny check file it removes. Why does the old name not reach the new server?
+- name: Follow the certificate request
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
+        d=$(docker inspect $(n acme) --format '{% raw %}{{range .Mounts}}{{if eq .Destination "/var/www/acme"}}{{.Source}}{{end}}{{end}}{% endraw %}')
+        echo "FOLLOW folder $d"
+        docker inspect $(n nginx) --format '{% raw %}{{range .Mounts}}{{.Destination}} {{end}}{% endraw %}' | sed 's/^/FOLLOW web folders /'
+        t=chk$RANDOM; echo $t > "$d/$t"; sleep 1
+        for h in $(grep '^MAILCOW_HOSTNAME=' /opt/mailcow-dockerized/mailcow.conf | cut -d= -f2) mail.exservereleven.com; do
+          b=$(curl -s --max-time 10 -w ' code %{http_code} to %{redirect_url}' -H "Host: $h" http://127.0.0.1/.well-known/acme-challenge/$t)
+          echo "FOLLOW asking here as $h: $(cut -c1-60 <<< "$b" | tr -d '\n<>') match $(grep -c "$t code 200" <<< "$b")"
+        done
+        rm -f "$d/$t"
+        echo "FOLLOW conflicts $(docker exec $(n nginx) nginx -t 2>&1 | grep -c conflicting)"
+        echo "FOLLOW mine loaded $(timeout 20 docker exec $(n nginx) nginx -T 2>/dev/null | grep -c 'location @new')"
+        echo "FOLLOW reach the other: $(curl -s --max-time 10 -o /dev/null -w '%{http_code}' http://62.238.10.117/)"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
