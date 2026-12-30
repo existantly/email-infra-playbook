@@ -1,10 +1,14 @@
-# Read only. What sits in the warmup folder and how much is over 60 days old. Needs: nothing
+# Read only. Checks that the warmup folder holds only warmup emails, on one mailbox per domain. Needs: nothing
 - name: Look in the warmup folder
   hosts: all
   become: true
   gather_facts: false
   tasks:
-    - ansible.builtin.script: files/warmup_look.sh
+    - ansible.builtin.copy: {src: files/warmup_sample.txt, dest: /tmp/warmup_sample.txt, mode: "0600"}
+      changed_when: false
+    - ansible.builtin.script: files/warmup_look.sh /tmp/warmup_sample.txt
       register: out
+      changed_when: false
+    - ansible.builtin.file: {path: /tmp/warmup_sample.txt, state: absent}
       changed_when: false
     - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
