@@ -69,7 +69,7 @@
           ansible.builtin.copy: {src: "{{ pack }}", dest: "{{ pack }}", mode: '0600'}
         - name: Add
           when: inventory_hostname != src
-          ansible.builtin.script: "files/catch_up.sh {{ pack }}"
+          ansible.builtin.script: "files/catch_up.sh {{ domain }} {{ pack }}"
           args: {executable: /bin/bash}
           register: put
       always:

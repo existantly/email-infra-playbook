@@ -1,12 +1,16 @@
 #!/bin/bash
 # Copies one domain out of a mail server. Changes nothing on it.
+# The first run copies everything, the next ones only what changed since.
 # move_out.sh <domain> <package.tgz> <owner> [late]
 set -euo pipefail
 domain=$1 pack=$2 owner=$3
 name() { docker ps --format '{{.Names}}' | grep "$1-mailcow" | head -1; }
-db=$(name mysql) dove=$(name dovecot)
+export dove=$(name dovecot); db=$(name mysql)
 sql() { docker exec -i "$db" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"'; }
-work=$(mktemp -d); trap 'rm -rf "$work"; docker exec "$dove" rm -rf /tmp/move-out' EXIT
+vmail=$(docker inspect "$dove" --format '{{range .Mounts}}{{if eq .Destination "/var/vmail"}}{{.Source}}{{end}}{{end}}')
+export copy=/var/vmail/_move/$domain; here=$vmail/_move/$domain
+keep=/var/tmp/move-$domain; install -d -m 700 "$keep"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 # Only plain mailboxes: anything else needs a person to look first
 odd=$(echo "select count(*) from alias where domain='$domain' and address<>goto" | sql)
@@ -21,18 +25,15 @@ dump() { docker exec "$db" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" "$(command -v mari
 echo "select table_name, group_concat(column_name order by ordinal_position) from information_schema.columns where table_schema=database() and table_name in ('domain','mailbox','user_acl','quota2','_sogo_static_view','alias') group by 1" | sql > "$work/shape"
 echo "select username from mailbox where domain='$domain' order by 1" | sql > "$work/users"
 
-docker exec "$dove" sh -c 'rm -rf /tmp/move-out && install -d -o vmail -g vmail -m 700 /tmp/move-out'
-while read -r u; do
-  # Saved without this server's own encryption, so the next server can read it
-  docker exec "$dove" doveadm -o plugin/mail_crypt_save_version=0 backup -u "$u" "maildir:/tmp/move-out/$u" < /dev/null
-done < "$work/users"
-# Remembers which emails were copied, so later only the new ones are added
-seen=/var/tmp/move-$domain.seen
-(umask 077; while read -r u; do docker exec "$dove" doveadm -o "mail_location=maildir:/tmp/move-out/$u" -f tab fetch -u "$u" 'mailbox guid' all < /dev/null | tail -n +2 | sed "s/^/$u\t/"; done < "$work/users" | sort > "$work/now")
-if [ "${4:-}" = late ]; then comm -13 "$seen" "$work/now" > "$work/late"; else cp "$work/now" "$seen"; : > "$work/late"; fi
-locked=$(docker exec "$dove" sh -c "grep -rlaP '^CRYPTED\x03\x07' /tmp/move-out | wc -l")
-[ "$locked" = 0 ] || { echo "STOP $locked emails are still encrypted"; exit 1; }
-docker cp -q "$dove:/tmp/move-out" "$work/mail"
-(umask 077; tar -C "$work" -czf "$pack" rows.sql shape users mail late now)
+docker exec -u root "$dove" install -d -o vmail -g vmail -m 700 /var/vmail/_move "$copy"
+one() { # saved without this server's own encryption, so the next server can read it
+  docker exec "$dove" doveadm -o plugin/mail_crypt_save_version=0 backup -u "$1" "maildir:$copy/$1" < /dev/null || exit 255
+  docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" -f tab fetch -u "$1" 'mailbox guid' all < /dev/null | tail -n +2 | sed "s/^/$1\t/"
+}
+export -f one
+(umask 077; xargs -P 4 -I{} bash -c 'one {}' < "$work/users" | sort > "$work/now")
+if [ "${4:-}" = late ]; then comm -13 "$keep/seen" "$work/now" > "$work/late"; else cp "$work/now" "$keep/seen"; : > "$work/late"; fi
+if grep -rqaP '^CRYPTED\x03\x07' "$here" --include='*' -m1; then echo "STOP some emails are still encrypted"; exit 1; fi
+(umask 077; tar -C "$here" --listed-incremental="$keep/snar" -cf "$work/mail.tar" .; tar -C "$work" -czf "$pack" rows.sql shape users mail.tar late now)
 chown "$owner" "$pack"
-echo "OUT boxes $(wc -l < "$work/users"), emails $(find "$work/mail" -type f \( -path '*/cur/*' -o -path '*/new/*' \) | wc -l), new since the last copy $(wc -l < "$work/late"), size $(du -h "$pack" | cut -f1)"
+echo "OUT boxes $(wc -l < "$work/users"), emails $(wc -l < "$work/now"), new since the last copy $(wc -l < "$work/late"), size $(du -h "$pack" | cut -f1)"
