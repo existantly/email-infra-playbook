@@ -1,0 +1,10 @@
+# Read only. What fills the fullest mailboxes: folder, month, size and how many are warmup. Needs: nothing
+- name: What fills the mailboxes
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script: files/space_by_age.sh
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
