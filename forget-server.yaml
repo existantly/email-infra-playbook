@@ -13,7 +13,7 @@
         b=$(others); echo "FORGET listed before $(on), other servers on the list $b"
         [ "$(on)" -gt 0 ] || { echo "FORGET nothing to do"; exit 0; }
         postfix check > /dev/null 2>&1 && c=clean || c=complains; echo "FORGET relay self check before, $c"
-        cp -p $f /root/mynetworks.before-forget; sed -i -E "/$re/d" $f
+        cp -p $f /root/mynetworks.before-forget; sed -i -E "\#$re#d" $f
         postfix check > /dev/null 2>&1 && d=clean || d=complains
         if [ "$(on)" != 0 ] || [ "$(others)" != "$b" ] || [ $c != $d ]; then cp -p /root/mynetworks.before-forget $f; echo "FORGET put back, listed $(on), others $(others), self check $d"; exit 0; fi
         systemctl reload postfix; sleep 5
