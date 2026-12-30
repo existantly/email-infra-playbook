@@ -8,14 +8,16 @@
     - ansible.builtin.assert: {that: "gone_ip is match('^[0-9]+([.][0-9]+){3}$')"}
     - name: Take it off
       ansible.builtin.shell: |
-        set -euo pipefail
-        f=/etc/postfix/mynetworks; a=$(wc -l < $f); re='^{{ gone_ip | regex_escape }}(/32)?[[:space:]]*$'
-        echo "FORGET listed before $(grep -cE "$re" $f || true), lines $a, other places $(grep -rlF '{{ gone_ip }}' /etc/postfix /etc/opendkim* 2>/dev/null | grep -v '^/etc/postfix/mynetworks' | paste -sd' ')"
-        grep -qE "$re" $f || { echo "FORGET nothing to do"; exit 0; }
+        f=/etc/postfix/mynetworks; re='^{{ gone_ip | regex_escape }}(/32)?[[:space:]]*$'
+        on() { grep -cE "$re" $f; }; others() { grep -vE "$re" $f | grep -c .; }
+        b=$(others); echo "FORGET listed before $(on), other servers on the list $b"
+        [ "$(on)" -gt 0 ] || { echo "FORGET nothing to do"; exit 0; }
+        postfix check > /dev/null 2>&1 && c=clean || c=complains; echo "FORGET relay self check before, $c"
         cp -p $f /root/mynetworks.before-forget; sed -i -E "/$re/d" $f
-        [ $((a - $(wc -l < $f))) = 1 ] && postfix check || { cp -p /root/mynetworks.before-forget $f; echo "STOP put back"; exit 1; }
+        postfix check > /dev/null 2>&1 && d=clean || d=complains
+        if [ "$(on)" != 0 ] || [ "$(others)" != "$b" ] || [ $c != $d ]; then cp -p /root/mynetworks.before-forget $f; echo "FORGET put back, listed $(on), others $(others), self check $d"; exit 0; fi
         systemctl reload postfix; sleep 5
-        echo "FORGET listed now $(grep -cE "$re" $f || true), lines $(wc -l < $f), relay $(postfix status > /dev/null 2>&1 && echo running || echo NOT RUNNING)"
+        echo "FORGET listed now $(on), other servers on the list $(others), self check $d, relay $(systemctl is-active postfix)"
       args: {executable: /bin/bash}
       register: a
     - ansible.builtin.debug: {msg: "{{ a.stdout_lines }}"}
