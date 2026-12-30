@@ -33,7 +33,7 @@ one() { # without this server's own encryption, and not counted toward the mailb
 export -f one
 export lists=$work/lists; mkdir -m 700 "$lists"
 xargs -P 4 -I{} bash -c 'one {}' < "$work/users"
-(umask 077; cat "$lists"/* | sort > "$work/now")
+(umask 077; find "$lists" -type f -exec cat {} + | sort > "$work/now")
 if [ "${4:-}" = late ]; then comm -13 "$keep/seen" "$work/now" > "$work/late"; else cp "$work/now" "$keep/seen"; : > "$work/late"; fi
 if grep -rqaP '^CRYPTED\x03\x07' "$here" --include='*' -m1; then echo "STOP some emails are still encrypted"; exit 1; fi
 (umask 077; tar -C "$here" --listed-incremental="$keep/snar" -cf "$work/mail.tar" .; tar -C "$work" -czf "$pack" rows.sql shape users mail.tar late now)
