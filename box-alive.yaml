@@ -1,0 +1,15 @@
+# Read only. Is one mailbox being used: logins, newest warmup emails, refusals in the last 30 minutes. Needs: who=
+- name: Is this mailbox alive
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.shell: |
+        d=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep dovecot-mailcow | head -1); p=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep postfix-mailcow | head -1)
+        l=$(docker logs --since 30m "$d" 2>&1 | grep -F '{{ who }}'); s=$(docker logs --since 30m "$p" 2>&1 | grep -F '{{ who }}')
+        echo "ALIVE logins $(grep -c 'Login: user' <<< "$l"), refused $(grep -ciE 'auth failed|password mismatch' <<< "$l"), sent or received lines $(grep -c 'status=sent' <<< "$s"), full bounces $(grep -c 'Quota exceeded' <<< "$s")"
+        echo "ALIVE warmup emails that arrived in the last hour $(docker exec "$d" doveadm search -u '{{ who }}' mailbox PVFolder since 1h < /dev/null | wc -l), last 7 days $(docker exec "$d" doveadm search -u '{{ who }}' mailbox PVFolder since 7d < /dev/null | wc -l), inbox last hour $(docker exec "$d" doveadm search -u '{{ who }}' mailbox INBOX since 1h < /dev/null | wc -l), inbox total $(docker exec "$d" doveadm search -u '{{ who }}' mailbox INBOX all < /dev/null | wc -l)"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
