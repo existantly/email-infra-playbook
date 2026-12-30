@@ -1,0 +1,24 @@
+# Read only. How a mail server gets and uses its certificate. Prints no keys.
+- name: Look at the certificate setup (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look
+      ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
+        cd /opt/mailcow-dockerized
+        echo "CERT settings: $(grep -E '^(MAILCOW_HOSTNAME|ADDITIONAL_SAN|ADDITIONAL_SERVER_NAMES|SKIP_LETS_ENCRYPT|SKIP_IP_CHECK|SKIP_HTTP_VERIFICATION|ENABLE_SSL_SNI|ONLY_MAILCOW_HOSTNAME|AUTODISCOVER_SAN|SNAT_TO_SOURCE|HTTP_PORT|HTTP_BIND|HTTP_REDIRECT|COMPOSE_PROJECT_NAME|DOCKER_COMPOSE_VERSION)=' mailcow.conf | tr '\n' ' ')"
+        echo "CERT version: $(git describe --tags 2>/dev/null) images: $(docker ps --format '{% raw %}{{.Image}}{% endraw %}' | grep -E 'acme|nginx|dovecot|postfix:' | tr '\n' ' ')"
+        echo "CERT now: $(openssl x509 -in data/assets/ssl/cert.pem -noout -subject -enddate -ext subjectAltName | tr '\n' ' ' | tr -s ' ')"
+        echo "CERT folders: $(ls -d data/assets/ssl/*/ | tr '\n' ' ')"
+        echo "CERT nginx acme: $(docker exec $(n nginx) nginx -T 2>/dev/null | grep -nE -A4 'acme-challenge' | tr -s ' ' | tr '\n' ' ' | head -c 900)"
+        echo "CERT nginx includes: $(docker exec $(n nginx) nginx -T 2>/dev/null | grep -E '^\s*(include|listen|server_name)' | tr -s ' ' | sort | uniq -c | tr '\n' ' ' | head -c 1200)"
+        echo "CERT nginx files: $(ls data/conf/nginx | tr '\n' ' ')"
+        echo "CERT acme last words: $(docker logs --tail 12 $(n acme) 2>&1 | cut -c1-160 | tr '\n' '|')"
+        echo "CERT dovecot: $(docker exec $(n dovecot) doveconf -n 2>/dev/null | grep -E 'ssl_cert|local_name' | tr '\n' ' ')"
+        echo "CERT postfix: $(docker exec $(n postfix) postconf smtpd_tls_chain_files smtpd_tls_cert_file tls_server_sni_maps 2>/dev/null | tr '\n' ' ')"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
