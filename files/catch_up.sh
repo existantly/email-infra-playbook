@@ -11,6 +11,7 @@ tar -C "$work" -xzf "$2"
 docker exec -u root "$dove" install -d -o vmail -g vmail -m 700 /var/vmail/_move "$copy"
 tar -C "$vmail/_move/$domain" --listed-incremental=/dev/null -xf "$work/mail.tar"
 docker exec -u root "$dove" chown -R vmail:vmail "$copy"
+find "$vmail/_move/$domain" -name 'dovecot.index*' -delete # only the working copy's own index, it is rebuilt from the emails
 added=0 there=0 bad=0
 while IFS=$'\t' read -r u box guid; do
   has() { docker exec "$dove" doveadm search -u "$u" mailbox "$box" guid "$guid" < /dev/null | wc -l; }
