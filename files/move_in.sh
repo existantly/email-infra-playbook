@@ -29,7 +29,7 @@ tar -C "$here" --listed-incremental=/dev/null -xf "$work/mail.tar"
 docker exec -u root "$dove" chown -R vmail:vmail "$copy"
 export state='messages uidvalidity uidnext vsize unseen'
 one() {
-  docker exec "$dove" doveadm backup -R -u "$1" "maildir:$copy/$1" < /dev/null 2>/dev/null
+  docker exec "$dove" doveadm -o mail_fsync=never backup -R -u "$1" "maildir:$copy/$1" < /dev/null 2>/dev/null
   a=$(docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" mailbox status -u "$1" "$state" '*' < /dev/null | sort)
   b=$(docker exec "$dove" doveadm mailbox status -u "$1" "$state" '*' < /dev/null | sort)
   if [ -n "$a" ] && [ "$a" = "$b" ]; then echo same; else echo differ; fi

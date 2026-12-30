@@ -27,7 +27,7 @@ echo "select username from mailbox where domain='$domain' order by 1" | sql > "$
 
 docker exec -u root "$dove" install -d -o vmail -g vmail -m 700 /var/vmail/_move "$copy"
 one() { # saved without this server's own encryption, so the next server can read it
-  docker exec "$dove" doveadm -o plugin/mail_crypt_save_version=0 backup -u "$1" "maildir:$copy/$1" < /dev/null || exit 255
+  docker exec "$dove" doveadm -o plugin/mail_crypt_save_version=0 -o mail_fsync=never backup -u "$1" "maildir:$copy/$1" < /dev/null || exit 255
   docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" -f tab fetch -u "$1" 'mailbox guid' all < /dev/null | tail -n +2 | sed "s/^/$1\t/"
 }
 export -f one

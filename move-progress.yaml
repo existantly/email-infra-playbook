@@ -1,0 +1,16 @@
+# Read only. How far a copy is. Needs: domain
+- name: How far is the copy
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "domain is match('^[a-z0-9.-]+$')"}
+    - ansible.builtin.shell: |
+        d=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep dovecot-mailcow | head -1)
+        v=$(docker inspect "$d" --format '{% raw %}{{range .Mounts}}{{if eq .Destination "/var/vmail"}}{{.Source}}{{end}}{{end}}{% endraw %}')
+        c() { find "$1" -type f 2>/dev/null | wc -l; }
+        echo "PROGRESS boxes $(ls "$v/_move/{{ domain }}" 2>/dev/null | wc -l), files copied $(c "$v/_move/{{ domain }}") of $(c "$v/{{ domain }}"), size $(du -sh "$v/{{ domain }}" 2>/dev/null | cut -f1), copies running $(pgrep -fc 'doveadm.*backup' || true), load $(cut -d' ' -f1 /proc/loadavg)"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout }}"}
