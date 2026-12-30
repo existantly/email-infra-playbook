@@ -1,0 +1,11 @@
+# Read only. Everything that should be the same on every relay, side by side. Needs: nothing
+- name: Are the relays set up the same
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script: files/relay_same.sh
+      register: out
+      changed_when: false
+      failed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
