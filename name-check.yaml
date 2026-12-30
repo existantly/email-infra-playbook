@@ -1,0 +1,23 @@
+# Read only. Which certificate each mail door shows, and when the mail software last reloaded. Needs: name
+- name: What each door shows (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "name is match('^[a-z0-9.-]+$')"}
+    - name: Look
+      ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
+        cd /opt/mailcow-dockerized
+        echo "DOOR file has the name: $(openssl x509 -in data/assets/ssl/cert.pem -noout -ext subjectAltName | grep -c 'DNS:{{ name }}'), written $(stat -c %y data/assets/ssl/cert.pem | cut -c1-19), now $(date '+%F %T')"
+        for p in 993 995 143 465 587 25; do
+          s=""; case $p in 587|25) s="-starttls smtp";; 143) s="-starttls imap";; esac
+          c=$(echo | timeout 15 openssl s_client -connect 127.0.0.1:$p $s -servername {{ name }} 2>/dev/null | openssl x509 -noout -ext subjectAltName -startdate 2>/dev/null)
+          echo "DOOR $p shows the name: $(grep -c 'DNS:{{ name }}' <<< "$c"), names $(grep -oE 'DNS:[^, ]+' <<< "$c" | cut -c5- | head -3 | tr '\n' ' '), from $(sed -n 's/notBefore=//p' <<< "$c")"
+        done
+        for k in dovecot postfix nginx acme; do echo "DOOR $k up since $(docker inspect $(n $k) --format '{% raw %}{{.State.StartedAt}}{% endraw %}' | cut -c1-19)"; done
+        timeout 20 docker logs --since 20m $(n acme) 2>&1 | grep -viE 'found a+ record|confirmed|skipping|cannot match' | tail -14 | tr -cd 'A-Za-z0-9 .:/\n-' | cut -c1-140 | sed 's/^/DOOR acme said /'
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
