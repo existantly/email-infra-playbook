@@ -17,4 +17,5 @@ while IFS=$'\t' read -r u box guid; do
   if [ "$(has)" != 0 ]; then there=$((there + 1)); continue; fi
   docker exec "$dove" doveadm import -u "$u" "maildir:$copy/$u" "" mailbox "$box" guid "$guid" < /dev/null && added=$((added + 1)) || bad=$((bad + 1))
 done < "$work/late"
+xargs -a "$work/users" -P 4 -I{} docker exec "$dove" doveadm quota recalc -u {}
 echo "CAUGHT UP new $added, already there $there, failed $bad"; [ "$bad" = 0 ]

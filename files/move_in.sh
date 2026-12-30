@@ -32,6 +32,7 @@ one() {
   docker exec "$dove" doveadm -o mail_fsync=never backup -R -u "$1" "maildir:$copy/$1" < /dev/null 2>/dev/null
   a=$(docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" mailbox status -u "$1" "$state" '*' < /dev/null | sort)
   b=$(docker exec "$dove" doveadm mailbox status -u "$1" "$state" '*' < /dev/null | sort)
+  docker exec "$dove" doveadm quota recalc -u "$1" < /dev/null
   if [ -n "$a" ] && [ "$a" = "$b" ]; then echo same; else echo differ; fi
 }
 export -f one

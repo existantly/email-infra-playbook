@@ -1,0 +1,19 @@
+# Read only. Who sent the emails that bounced as "mailbox full". Needs: domain, hours
+- name: Emails that bounced as full
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "domain is match('^[a-z0-9.-]+$')"}
+    - ansible.builtin.shell: |
+        p=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep postfix-mailcow | grep -v tls | head -1)
+        l=$(docker logs -t --since {{ hours | int }}h $p 2>&1)
+        echo "BOUNCED $(grep -E 'to=<[^>]*@{{ domain }}>.*Quota exceeded' <<< "$l" | wc -l) of $(grep -cE 'to=<[^>]*@{{ domain }}>.*status=' <<< "$l")"
+        grep -E 'to=<[^>]*@{{ domain }}>.*Quota exceeded' <<< "$l" | while read -r line; do
+          id=$(grep -oE '\b[0-9A-F]{9,14}:' <<< "$line" | head -1)
+          echo "$(cut -c12-16 <<< "$line") from $(grep -F "$id" <<< "$l" | grep -oE 'from=<[^>]*>' | head -1 | tr -d '<>' | cut -c6-)"
+        done | sort | uniq -c
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
