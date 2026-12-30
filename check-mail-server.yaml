@@ -1,0 +1,12 @@
+# Is a mail server set up like the others? Read only, unless login=yes on a server without domains (makes and removes a test mailbox).
+# Needs: relay_ip (main relay)
+- name: Check a mail server
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script: files/check_mail_server.sh {{ inventory_hostname }} {{ relay_ip }} {{ login | default('no') }}
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}

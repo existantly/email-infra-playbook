@@ -1,0 +1,11 @@
+# Read only. Is a mail server completely empty: no domains, mailboxes, sign-ins or waiting emails. Needs: nothing
+- name: Is this mail server empty
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script: files/server_unused.sh {{ inventory_hostname }}
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}

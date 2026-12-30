@@ -1,0 +1,34 @@
+# Turns a brand new server into a mail server like all the others. Never touches one that holds domains.
+# Needs: mailcow_hostname=mail18.example.com, app_key=(public key of the app, PEM)
+- name: Never on a server that is in use
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.wait_for_connection: {timeout: 600}
+    - ansible.builtin.shell: |
+        m=$(docker ps -a --format '{% raw %}{{.Names}}{% endraw %}' 2>/dev/null | grep mysql-mailcow | head -1); [ -n "$m" ] || { echo 0; exit 0; }
+        docker exec "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "select count(*) from domain"'
+      args: {executable: /bin/bash}
+      register: held
+      changed_when: false
+    - ansible.builtin.assert: {that: held.stdout | trim == '0' and mailcow_hostname is match('^[a-z0-9.-]+$'), fail_msg: This server already holds domains}
+    - ansible.builtin.command: cloud-init status --wait
+      register: ci
+      changed_when: false
+      failed_when: false
+
+- import_playbook: setup-mailcow
+- import_playbook: limit-docker-logs.yaml
+
+- name: Same rules and key as the others
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.copy: {content: "{{ app_key }}", dest: /root/app_key.pem, mode: "0600"}
+    - ansible.builtin.script: files/finish_mail_server.sh {{ inventory_hostname }} /root/app_key.pem
+      args: {executable: /bin/bash}
+      register: out
+    - ansible.builtin.file: {path: /root/app_key.pem, state: absent}
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}

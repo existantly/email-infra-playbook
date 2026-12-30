@@ -34,7 +34,7 @@
         chdir: "{{ mailcow_dir }}"
         executable: /bin/bash
       environment:
-        MAILCOW_HOSTNAME: "mail.{{ myDomain }}"
+        MAILCOW_HOSTNAME: "{{ mailcow_hostname | default('mail.' ~ myDomain) }}"
         MAILCOW_TZ: "UTC"
         MAILCOW_BRANCH: "master"
       register: gen_config_result
