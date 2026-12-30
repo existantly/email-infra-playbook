@@ -1,4 +1,4 @@
-# Read only. How a mail server gets and uses its certificate. Prints no keys.
+# Read only. How a mail server gets and uses its certificate. Plain words, no keys.
 - name: Look at the certificate setup (read only)
   hosts: all
   become: true
@@ -8,17 +8,17 @@
       ansible.builtin.shell: |
         n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
         cd /opt/mailcow-dockerized
-        ng=$(timeout 20 docker exec $(n nginx) nginx -T 2>/dev/null); dc=$(timeout 20 docker exec $(n dovecot) doveconf -n 2>/dev/null); ac=$(timeout 20 docker logs --tail 12 $(n acme) 2>&1)
-        echo "CERT settings: $(grep -E '^(MAILCOW_HOSTNAME|ADDITIONAL_SAN|ADDITIONAL_SERVER_NAMES|SKIP_LETS_ENCRYPT|SKIP_IP_CHECK|SKIP_HTTP_VERIFICATION|ENABLE_SSL_SNI|ONLY_MAILCOW_HOSTNAME|AUTODISCOVER_SAN|SNAT_TO_SOURCE|HTTP_PORT|HTTP_BIND|HTTP_REDIRECT|COMPOSE_PROJECT_NAME|DOCKER_COMPOSE_VERSION)=' mailcow.conf | tr '\n' ' ')"
-        echo "CERT version: $(git describe --tags 2>/dev/null) images: $(docker ps --format '{% raw %}{{.Image}}{% endraw %}' | grep -E 'acme|nginx|dovecot|postfix:' | tr '\n' ' ')"
-        echo "CERT now: $(openssl x509 -in data/assets/ssl/cert.pem -noout -subject -enddate -ext subjectAltName | tr '\n' ' ' | tr -s ' ')"
-        echo "CERT folders: $(ls -d data/assets/ssl/*/ | tr '\n' ' ')"
-        echo "CERT nginx acme: $(grep -nE -A4 'acme-challenge' <<< "$ng" | tr -s ' ' | tr '\n' ' ' | head -c 900)"
-        echo "CERT nginx includes: $(grep -E '^\s*(include|listen|server_name)' <<< "$ng" | tr -s ' ' | sort | uniq -c | tr '\n' ' ' | head -c 1200)"
-        echo "CERT nginx files: $(ls data/conf/nginx | tr '\n' ' ')"
-        echo "CERT acme last words: $(cut -c1-160 <<< "$ac" | tr '\n' '|')"
-        echo "CERT dovecot: $(grep -E 'ssl_cert|local_name' <<< "$dc" | tr '\n' ' ')"
-        echo "CERT postfix: $(timeout 20 docker exec $(n postfix) postconf smtpd_tls_chain_files smtpd_tls_cert_file tls_server_sni_maps 2>/dev/null | tr '\n' ' ')"
+        ng=$(timeout 20 docker exec $(n nginx) nginx -T 2>/dev/null); dc=$(timeout 20 docker exec $(n dovecot) doveconf -n 2>/dev/null)
+        for k in ADDITIONAL_SAN ADDITIONAL_SERVER_NAMES SKIP_LETS_ENCRYPT SKIP_IP_CHECK SKIP_HTTP_VERIFICATION ENABLE_SSL_SNI ONLY_MAILCOW_HOSTNAME AUTODISCOVER_SAN SNAT_TO_SOURCE HTTP_PORT HTTP_REDIRECT; do v=$(grep "^$k=" mailcow.conf | cut -d= -f2-); echo "CERT $k is ${v:-empty}"; done
+        for i in acme nginx dovecot; do echo "CERT $i image $(docker inspect $(n $i) --format '{% raw %}{{.Config.Image}}{% endraw %}' | sed 's/.*://')"; done
+        echo "CERT names on it: $(openssl x509 -in data/assets/ssl/cert.pem -noout -ext subjectAltName | grep -oE 'DNS:[^, ]+' | wc -l), own name $(openssl x509 -in data/assets/ssl/cert.pem -noout -ext subjectAltName | grep -c "$(grep '^MAILCOW_HOSTNAME=' mailcow.conf | cut -d= -f2)")"
+        echo "CERT ends $(openssl x509 -in data/assets/ssl/cert.pem -noout -enddate | cut -d= -f2)"
+        echo "CERT extra folders $(ls -d data/assets/ssl/*/ | wc -l)"
+        grep -n -A6 'acme-challenge' <<< "$ng" | tr -s ' ' | sort -u | head -9 | sed 's/^/CERT web: /'
+        grep -E '^ *(include|listen|server_name|root) ' <<< "$ng" | tr -s ' ' | cut -c1-60 | sort -u | head -24 | sed 's/^/CERT web line:/'
+        echo "CERT dovecot local names $(grep -c 'local_name' <<< "$dc")"
+        echo "CERT postfix by name $(timeout 20 docker exec $(n postfix) postconf -h tls_server_sni_maps 2>/dev/null | wc -w)"
+        ls data/hooks 2>/dev/null | tr '\n' ' ' | sed 's/^/CERT hooks: /'
       args: {executable: /bin/bash}
       register: out
       changed_when: false
