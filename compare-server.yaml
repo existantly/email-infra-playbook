@@ -1,0 +1,39 @@
+# Read only. Compares every moved domain of a server email by email, in one go. Needs: moved (domains with commas), old_ip, new_ip
+- name: Compare both servers
+  hosts: "{{ old_ip }},{{ new_ip }}"
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  vars: {list: "/tmp/list-{{ old_ip }}"}
+  tasks:
+    - ansible.builtin.assert: {that: "moved is match('^[a-z0-9.,-]+$')"}
+    - block:
+        - name: List
+          ansible.builtin.script: "files/list_mail.sh {{ moved }} {{ list }} {{ ansible_user }}"
+          args: {executable: /bin/bash}
+        - name: Collect
+          become: false
+          no_log: true
+          ansible.builtin.fetch: {src: "{{ list }}", dest: "{{ list }}-{{ inventory_hostname }}", flat: true}
+        - name: Compare
+          run_once: true
+          delegate_to: localhost
+          become: false
+          ansible.builtin.shell: |
+            export LC_ALL=C; k() { awk -F'\t' '{print $1 "\t" $3}' "$1" | sort -u; }
+            k {{ list }}-{{ old_ip }} > {{ list }}-o; k {{ list }}-{{ new_ip }} > {{ list }}-n
+            comm -23 {{ list }}-o {{ list }}-n > {{ list }}-x
+            for d in $(tr ',' ' ' <<< '{{ moved }}'); do
+              echo "COMPARE $d old $(cut -f1 {{ list }}-o | grep -c "@$d$"), new $(cut -f1 {{ list }}-n | grep -c "@$d$"), only on old $(cut -f1 {{ list }}-x | grep -c "@$d$")"
+            done
+            echo "COMPARE all: only on old $(wc -l < {{ list }}-x)"
+          args: {executable: /bin/bash}
+          register: out
+      always:
+        - ansible.builtin.file: {path: "{{ list }}", state: absent}
+        - run_once: true
+          delegate_to: localhost
+          become: false
+          ansible.builtin.shell: "rm -f {{ list }}-*"
+    - run_once: true
+      ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
