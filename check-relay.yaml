@@ -1,0 +1,14 @@
+# Is a relay set up like the others? Read only, unless try=yes (asks Let's Encrypt for a practice certificate for name=).
+# Needs: relay_ip (main relay)
+- name: Check a relay
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.copy: {src: files/opendkim.conf, dest: /root/opendkim.wanted, mode: "0600"}
+      changed_when: false
+    - ansible.builtin.script: files/check_relay.sh {{ inventory_hostname }} {{ relay_ip }} {{ try | default('no') }} {{ name | default('none') }}
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}

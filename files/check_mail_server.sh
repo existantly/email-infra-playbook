@@ -8,8 +8,8 @@ c() { docker ps --format '{{.Names}}' | grep "$1-mailcow" | head -1; }
 sql() { docker exec -i "$(c mysql)" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' 2>/dev/null; }
 if [ ${#bad[@]} = 0 ]; then
 host=$(grep '^MAILCOW_HOSTNAME=' mailcow.conf | cut -d= -f2-)
-need "fewer than 8 processors" [ "$(nproc)" -ge 8 ]
-need "less than 14 GB memory" [ "$(free -g | awk '/Mem/{print $2}')" -ge 14 ]
+need "fewer than 4 processors" [ "$(nproc)" -ge 4 ]
+need "less than 7 GB memory" [ "$(free -g | awk '/Mem/{print $2}')" -ge 7 ]
 need "less than 100 GB free disk" [ "$(df -BG --output=avail / | tail -1 | tr -dc 0-9)" -ge 100 ]
 need "inotify limit" [ "$(sysctl -n fs.inotify.max_user_instances)" -ge 65536 ]
 for l in SKIP_CLAMD=y SKIP_OLEFY=y ENABLE_SSL_SNI=y SKIP_SOGO=n SKIP_FTS=y; do need "setting $l" grep -qx "$l" mailcow.conf; done

@@ -1,0 +1,47 @@
+# Turns a brand new server into a relay like all the others. Never touches one that has domains.
+# Needs: relay_ip (main relay)
+- name: Never on a relay that is in use
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.wait_for_connection: {timeout: 600}
+    - ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+    - ansible.builtin.shell: ls /etc/nginx/sites-enabled /var/lib/opendkim/keys 2>/dev/null | grep -vE ':$|^$|^default$' | wc -l
+      register: held
+      changed_when: false
+    - ansible.builtin.assert:
+        that: held.stdout | trim == '0'
+        fail_msg: This relay already has domains
+
+- name: Programs and signing
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.apt:
+        name: [fail2ban, ufw, postfix, opendkim, opendkim-tools, nginx, certbot, python3-certbot-nginx, unattended-upgrades]
+        update_cache: true
+        lock_timeout: 600
+    - ansible.builtin.file: {path: "/etc/nginx/{{ item }}/default", state: absent}
+      loop: [sites-enabled, sites-available]
+    - ansible.builtin.command: ufw allow "{{ item }}"
+      loop: ["Nginx Full", "25/tcp", "6666/tcp"]
+      changed_when: false
+    - ansible.builtin.file: {path: /etc/opendkim, state: directory, mode: "0755"}
+    - ansible.builtin.file: {path: /var/lib/opendkim/keys, state: directory, owner: opendkim, group: opendkim, mode: "0750"}
+    - ansible.builtin.copy: {src: files/opendkim.conf, dest: /etc/opendkim.conf, mode: "0644"}
+    - ansible.builtin.copy: {content: "", dest: "/etc/opendkim/{{ item }}", owner: opendkim, group: opendkim, mode: "0644", force: false}
+      loop: [KeyTable, SigningTable]
+    - ansible.builtin.copy: {content: "127.0.0.1\n::1\n{{ relay_ip }}\n", dest: /etc/opendkim/TrustedHosts, mode: "0644"}
+    # A renewed certificate is only used after nginx reads it again
+    - ansible.builtin.copy:
+        dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
+        mode: "0755"
+        content: "#!/bin/sh\nsystemctl reload nginx\n"
+    - ansible.builtin.service: {name: "{{ item }}", state: restarted, enabled: true}
+      loop: [opendkim, postfix, nginx, fail2ban]
+
+- import_playbook: catch-all-site.yaml
