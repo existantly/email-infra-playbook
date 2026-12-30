@@ -12,3 +12,4 @@ else
   echo "update domain set active=0 where domain='$2'" | sql; r hdel DOMAIN_MAP "$2"
 fi
 echo "NEW SERVER $2 active $(echo "select active from domain where domain='$2'" | sql)"
+[ "$1" != on ] || [ "$(echo "select active from domain where domain='$2'" | sql)" = 1 ] || { echo "STOP not switched on"; exit 1; }

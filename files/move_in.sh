@@ -28,17 +28,22 @@ docker exec -u root "$dove" install -d -o vmail -g vmail -m 700 /var/vmail/_move
 tar -C "$here" --listed-incremental=/dev/null -xf "$work/mail.tar"
 docker exec -u root "$dove" chown -R vmail:vmail "$copy"
 export state='messages uidvalidity uidnext vsize unseen'
-one() {
-  docker exec "$dove" doveadm -o mail_fsync=never backup -R -u "$1" "maildir:$copy/$1" < /dev/null 2>/dev/null
-  a=$(docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" mailbox status -u "$1" "$state" '*' < /dev/null | sort)
-  b=$(docker exec "$dove" doveadm mailbox status -u "$1" "$state" '*' < /dev/null | sort)
+one() { # a sync can ask to be run again, so up to three tries before it counts as different
+  for try in 1 2 3; do
+    docker exec "$dove" doveadm -o mail_fsync=never backup -R -u "$1" "maildir:$copy/$1" < /dev/null 2>/dev/null
+    a=$(docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" mailbox status -u "$1" "$state" '*' < /dev/null | sort)
+    b=$(docker exec "$dove" doveadm mailbox status -u "$1" "$state" '*' < /dev/null | sort)
+    [ -n "$a" ] && [ "$a" = "$b" ] && break; sleep 2
+  done
   docker exec "$dove" doveadm quota recalc -u "$1" < /dev/null
-  if [ -n "$a" ] && [ "$a" = "$b" ]; then echo same; else echo differ; fi
+  if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "same $try"; else echo "differ $(comm -3 <(echo "$a") <(echo "$b") | tr -s '\t ' ' ' | sed 's/[A-Za-z0-9._+-]*@[^ ]*//g' | head -2 | tr '\n' '~')"; fi
 }
 export -f one
 xargs -P 4 -I{} bash -c 'one {}' < "$work/users" > "$work/result"
 same=$(grep -c same "$work/result" || true) differ=$(grep -c differ "$work/result" || true)
 (umask 077; cp "$work/now" "$keep/seen")
 boxes=$(echo "select count(*) from mailbox where domain='$domain'" | sql)
+grep differ "$work/result" | head -3 | sed 's/^/DIFFERENT /' || true
+echo "IN tries needed: $(grep -o 'same [23]' "$work/result" | wc -l) boxes more than one"
 echo "IN boxes $boxes, same mail $same, different $differ, addresses $(echo "select count(*) from alias where domain='$domain'" | sql)"
 [ "$same" = "$(wc -l < "$work/users")" ] && [ "$boxes" = "$same" ]

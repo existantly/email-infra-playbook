@@ -42,9 +42,27 @@
       register: o
     - ansible.builtin.debug: {msg: "{{ o.stdout_lines }}"}
     - name: Let open connections finish
-      ansible.builtin.wait_for: {timeout: 60}
+      ansible.builtin.wait_for: {timeout: "{{ 45 if way == 'on' else 60 }}"}
       delegate_to: localhost
       become: false
+    - name: Does the new server let them in
+      when: way == 'on'
+      delegate_to: "{{ new_ip }}"
+      ansible.builtin.shell: |
+        d=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep dovecot-mailcow | head -1)
+        l=$(docker logs --since 44s $d 2>&1 | grep -F '@{{ domain }}')
+        echo "GATE let in $(grep -c 'Login: user' <<< "$l") refused $(grep -cE 'auth failed|Login failed' <<< "$l")"
+      args: {executable: /bin/bash}
+      register: gate
+      changed_when: false
+      failed_when: false
+    - name: Refused even once, straight back to the old server
+      when: way == 'on' and (gate.stdout | default('') is not search('refused 0'))
+      block:
+        - ansible.builtin.script: "files/switch_old.sh off {{ domain }} {{ new_ip }} {{ new_name }}"
+          args: {executable: /bin/bash}
+        - ansible.builtin.fail: {msg: "STOP put back, {{ gate.stdout | default('no answer') }}"}
+    - ansible.builtin.debug: {msg: "{{ gate.stdout | default('') }}"}
 
 - name: Add what arrived in between
   hosts: "{{ old_ip }},{{ new_ip }}"
