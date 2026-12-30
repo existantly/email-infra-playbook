@@ -1,0 +1,68 @@
+# Lets a mail server answer to the name of one that is going away, with a real certificate for that name.
+# Run it before the name's address changes. Moves nothing and changes no address.
+# Needs: old_ip, new_ip, old_name, new_name, step = ready | undo
+- name: Certificate requests for the old name go to the new server
+  hosts: "{{ old_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that: ["old_name is match('^[a-z0-9.-]+$')", "new_name is match('^[a-z0-9.-]+$')", "step in ['ready', 'undo']"]
+    - name: Pass them along
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ng=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep nginx-mailcow | head -1)
+        f=/opt/mailcow-dockerized/data/conf/nginx/000-old-name.conf
+        if [ {{ step }} = undo ]; then rm -f $f; else cat > $f <<'X'
+        server {
+          listen 80; listen [::]:80;
+          server_name {{ old_name }};
+          location ^~ /.well-known/acme-challenge/ { root /web; default_type "text/plain"; try_files $uri @new; }
+          location @new { proxy_pass http://{{ new_ip }}; proxy_set_header Host {{ new_name }}; }
+          location / { return 301 https://$host$request_uri; }
+        }
+        X
+        fi
+        if ! docker exec $ng nginx -t > /dev/null 2>&1; then rm -f $f; echo "STOP the web server refused it, taken out again"; exit 1; fi
+        docker exec $ng nginx -s reload > /dev/null 2>&1; echo "NAME old server ready"
+      args: {executable: /bin/bash}
+      register: a
+    - ansible.builtin.debug: {msg: "{{ a.stdout_lines }}"}
+
+- name: The new server asks for a certificate with both names
+  hosts: "{{ new_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Ask
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cd /opt/mailcow-dockerized; c=mailcow.conf; [ -e $c.before-names ] || cp -p $c $c.before-names
+        # The challenge has to get here through the old name first
+        w=data/web/.well-known/acme-challenge; t=check-$RANDOM$RANDOM; mkdir -p $w; echo $t > $w/$t; sleep 2
+        got=$(curl -s --max-time 15 http://{{ old_name }}/.well-known/acme-challenge/$t || true); rm -f $w/$t
+        [ {{ step }} = undo ] || [ "$got" = "$t" ] || { echo "STOP the old name does not reach this server"; exit 1; }
+        now=$(sed -n 's/^ADDITIONAL_SAN=//p' $c | tr ',' '\n' | grep -vx '{{ old_name }}' | grep . || true)
+        [ {{ step }} = undo ] || now=$(printf '%s\n%s\n' "$now" '{{ old_name }}' | grep .)
+        sed -i "s/^ADDITIONAL_SAN=.*/ADDITIONAL_SAN=$(echo "$now" | paste -sd,)/; s/^SKIP_IP_CHECK=.*/SKIP_IP_CHECK=y/" $c
+        docker compose up -d --no-deps acme-mailcow > /dev/null 2>&1
+        echo "NAME asked for {{ old_name }}"
+        for i in $(seq 60); do
+          openssl x509 -in data/assets/ssl/cert.pem -noout -ext subjectAltName | grep -q 'DNS:{{ old_name }}' && break; sleep 10
+        done
+      args: {executable: /bin/bash}
+      register: b
+    - ansible.builtin.debug: {msg: "{{ b.stdout_lines }}"}
+    - name: Does it answer to both names
+      ansible.builtin.shell: |
+        for name in {{ old_name }} {{ new_name }}; do for p in 993 465 587 143; do
+          s=""; [ $p = 587 ] && s="-starttls smtp"; [ $p = 143 ] && s="-starttls imap"
+          for sni in yes no; do
+            q="-servername $name"; [ $sni = no ] && q="-noservername"
+            r=$(echo | timeout 15 openssl s_client -connect {{ new_ip }}:$p $s $q -verify_return_error -verify_hostname $name 2>&1 | grep -c 'Verify return code: 0')
+            echo "NAME $name port $p asking by name $sni: $([ "$r" -gt 0 ] && echo valid || echo NOT VALID)"
+          done; done; done
+      args: {executable: /bin/bash}
+      register: d
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ d.stdout_lines }}"}
