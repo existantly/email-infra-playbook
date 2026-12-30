@@ -1,0 +1,12 @@
+# How full a domain's mailboxes are. step=look reads only, step=recount makes the server count again.
+# Touches no emails. Needs: domain, step
+- name: Mailbox space
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "domain is match('^[a-z0-9.-]+$') and step in ['look', 'recount']"}
+    - ansible.builtin.script: "files/quota.sh {{ domain }} {{ step }}"
+      args: {executable: /bin/bash}
+      register: out
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
