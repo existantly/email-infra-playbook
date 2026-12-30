@@ -1,0 +1,20 @@
+# One test email out of a domain, or a check that one came in. For domains that are not in PlusVibe.
+# Needs: box, subject, step = send | got, and to (for send)
+- name: Test email
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert:
+        that: ["box is match('^[a-z0-9.@-]+$')", "subject is match('^[A-Za-z0-9 .-]+$')", "step in ['send', 'got', 'which']", "to | default('') is match('^[a-z0-9.@-]*$')"]
+    - name: Do it
+      ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
+        case {{ step }} in
+          which) docker exec -i $(n mysql) sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<< "select concat('TEST box ', username) from mailbox where domain='{{ box }}' and active=1 order by 1 limit 2";;
+          send) printf 'From: %s\nTo: %s\nSubject: %s\nMessage-ID: <%s@%s>\nContent-Type: text/plain\n\nTest from the mailbox to Gmail.\n' '{{ box }}' '{{ to | default('') }}' '{{ subject }}' "$(date +%s%N)" "$(cut -d@ -f2 <<< '{{ box }}')" | docker exec -i $(n postfix) sendmail -f '{{ box }}' '{{ to | default('') }}' && echo "TEST sent";;
+          got) echo "TEST received $(docker exec $(n dovecot) doveadm search -u '{{ box }}' mailbox '*' subject '{{ subject }}' < /dev/null | wc -l)";;
+        esac
+      args: {executable: /bin/bash}
+      register: out
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
