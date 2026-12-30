@@ -1,0 +1,13 @@
+# Read only. Is mail moving: accepted by the relay and refused or waiting, last 60 minutes. Needs: nothing
+- name: Is mail moving
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.shell: |
+        p=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep postfix-mailcow | head -1); l=$(docker logs --since 60m "$p" 2>&1)
+        echo "MOVING out $(grep 'status=sent' <<< "$l" | grep -vc 'lmtp'), in $(grep 'status=sent' <<< "$l" | grep -c 'lmtp'), bounced $(grep -c 'status=bounced' <<< "$l"), of those full $(grep -c 'Quota exceeded' <<< "$l"), delayed $(grep -c 'status=deferred' <<< "$l"), waiting $(docker exec "$p" postqueue -j < /dev/null | wc -l)"
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
