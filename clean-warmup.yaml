@@ -1,11 +1,14 @@
 # Every day: deletes warmup emails older than 60 days, only from the warmup folder, so mailboxes don't fill up.
-# Optional: who=one@mailbox.com (default all), look=yes to only count
+# Cleans only the domains in files/our_domains.txt. Add new domains of ours there.
+# Optional: who=one@mailbox.com or who=one-domain.com (default all), look=yes to only count
 - name: Delete old warmup emails
   hosts: all
   become: true
   gather_facts: false
   tasks:
     - ansible.builtin.copy: {src: files/clean_warmup.sh, dest: /usr/local/sbin/clean-warmup, mode: "0700"}
+      changed_when: false
+    - ansible.builtin.copy: {src: files/our_domains.txt, dest: /usr/local/etc/our_domains.txt, mode: "0644"}
       changed_when: false
     - ansible.builtin.command:
         argv: [/usr/local/sbin/clean-warmup, "60", "{{ who | default('all') }}", "{{ 'look' if look | default('no') == 'yes' else '' }}"]
