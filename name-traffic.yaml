@@ -1,0 +1,28 @@
+# Read only. After a server name moved: is anything still coming to the old server, and is the new one serving it all?
+# Counts only, no addresses. Needs: old_ip, new_ip, moved (domains with commas), minutes
+- name: Who is still using the old server (read only)
+  hosts: "{{ old_ip }},{{ new_ip }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: "moved is match('^[a-z0-9.,-]+$')"}
+    - name: Count
+      ansible.builtin.shell: |
+        n() { docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "$1-mailcow" | head -1; }
+        w="--since {{ minutes | int }}m"; d=$(docker logs $w $(n dovecot) 2>&1); p=$(docker logs $w $(n postfix) 2>&1)
+        re=$(tr ',' '|' <<< '{{ moved }}' | sed 's/\./\\./g'); m=$(grep -E "@($re)" <<< "$d"); q=$(grep -E "@($re)" <<< "$p")
+        c() { grep -cE "$2" <<< "$1" || true; }
+        if [ {{ inventory_hostname }} = {{ old_ip }} ]; then
+          echo "TRAFFIC old: logins still passed along $(c "$m" 'Started proxying'), last $(grep 'Started proxying' <<< "$m" | tail -1 | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -1), sending logins $(c "$q" 'sasl_username'), last $(grep sasl_username <<< "$q" | tail -1 | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -1), incoming mail handed over $(c "$q" 'status sent|status=sent')"
+        else
+          l=$(grep -E 'Login: user' <<< "$m" || true)
+          echo "TRAFFIC new: logins $(grep -c . <<< "$l"), of those through the old server $(grep -c 'rip.{{ old_ip }}' <<< "$l" || true), refused $(c "$m" 'auth failed|Login failed'), sending logins $(c "$q" 'sasl_username'), sending refused $(c "$p" "authentication failed")"
+          for x in $(tr ',' ' ' <<< '{{ moved }}'); do
+            echo "TRAFFIC $x: boxes that logged in straight here $(grep "@$x" <<< "$l" | grep -v 'rip.{{ old_ip }}' | grep -oE '[A-Za-z0-9._+-]+@[a-z0-9.-]+' | sort -u | wc -l), delivered in $(grep -E "to.<[^>]*@$x>" <<< "$q" | grep 'dovecot' | grep -c 'sent' || true), stuck or refused $(grep -E "to.<[^>]*@$x>" <<< "$q" | grep -cE 'deferred|bounced' || true)"
+          done
+        fi
+        date '+TRAFFIC clock %H:%M:%S'
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
