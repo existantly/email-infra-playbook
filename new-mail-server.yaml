@@ -12,7 +12,11 @@
       args: {executable: /bin/bash}
       register: held
       changed_when: false
-    - ansible.builtin.assert: {that: held.stdout | trim == '0' and mailcow_hostname is match('^[a-z0-9.-]+$'), fail_msg: This server already holds domains}
+    - ansible.builtin.assert:
+        that:
+          - held.stdout | trim == '0'
+          - mailcow_hostname is match('^[a-z0-9.-]+$')
+        fail_msg: This server already holds domains, or its name is wrong
     - ansible.builtin.command: cloud-init status --wait
       register: ci
       changed_when: false
