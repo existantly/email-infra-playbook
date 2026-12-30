@@ -20,6 +20,8 @@
           left=$(grep -vxF -f <(tr ',' '\n' <<< '{{ moved }}') <<< "$list" || true)
           echo "REST domains here $(grep -c . <<< "$list"), not moved yet: ${left:-none}"
           echo "REST other software: $(docker ps -a --format '{% raw %}{{.Names}}{% endraw %}' | grep -v mailcow | paste -sd' ' | grep . || echo none)"
+          pf=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep postfix-mailcow | grep -v tls | head -1)
+          echo "REST emails still waiting here: $(docker exec $pf postqueue -j < /dev/null | wc -l)"
           echo "REST scheduled jobs: $({ crontab -l 2>/dev/null; cat /etc/cron.d/* 2>/dev/null; } | grep -vE '^ *(#|$)|^[A-Z_]+=' | wc -l)"
           for p in 25 143 443 465 587 993; do echo "REST port $p, outside computers connected now: $(ss -Htn state established "( sport = :$p )" | awk '{print $4}' | grep -vE '^(\[?::ffff:)?(172\.|127\.|10\.)' | sort -u | wc -l)"; done
           for x in $(tr ',' ' ' <<< '{{ moved }}'); do
