@@ -1,0 +1,17 @@
+# Read only. How full the mailboxes on each mail server are, and which domains have full ones. Needs: nothing
+- name: Mailbox space on every mail server
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.shell: |
+        m=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep mysql-mailcow | head -1)
+        docker exec -i "$m" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'Q'
+        select concat('SPACE boxes ', count(*), ', full ', sum(m.quota>0 and q.bytes>=m.quota*0.99), ', over 90 percent ', sum(m.quota>0 and q.bytes>=m.quota*0.9), ', over 75 percent ', sum(m.quota>0 and q.bytes>=m.quota*0.75), ', biggest MB ', round(max(q.bytes)/1048576), ', limits MB ', group_concat(distinct round(m.quota/1048576))) from mailbox m join quota2 q on q.username=m.username;
+        select concat('SPACE full on ', m.domain, ': ', m.local_part, ' ', round(q.bytes/1048576), ' of ', round(m.quota/1048576), ' MB, emails ', q.messages) from mailbox m join quota2 q on q.username=m.username where m.quota>0 and q.bytes>=m.quota*0.9 order by q.bytes/m.quota desc limit 15;
+        select concat('SPACE ', m.username, ' ', round(q.bytes/1048576), ' of ', round(m.quota/1048576), ' MB, emails ', q.messages) from mailbox m join quota2 q on q.username=m.username where m.username='joel.gerhard@getoutboundsystems.com';
+        Q
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
