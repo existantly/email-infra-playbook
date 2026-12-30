@@ -3,6 +3,7 @@
 # Needs: domain, from_server, to_server (ip addresses in the inventory)
 - name: Copy a domain to another mail server
   hosts: "{{ from_server }},{{ to_server }}"
+  any_errors_fatal: true
   become: true
   gather_facts: false
   vars:
