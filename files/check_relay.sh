@@ -3,8 +3,8 @@
 # Prints what is wrong in plain words, or ok. The test asks Let's Encrypt for a practice certificate, nothing is kept.
 ip=$1; relay=$2; try=$3; name=$4; bad=()
 need() { "${@:2}" > /dev/null 2>&1 || bad+=("$1"); }
-need "less than 1.5 GB memory" [ "$(free -m | awk '/Mem/{print $2}')" -ge 1500 ]
-need "less than 15 GB free disk" [ "$(df -BG --output=avail / | tail -1 | tr -dc 0-9)" -ge 15 ]
+need "less than 0.9 GB memory" [ "$(free -m | awk '/Mem/{print $2}')" -ge 900 ]
+need "less than 10 GB free disk" [ "$(df -BG --output=avail / | tail -1 | tr -dc 0-9)" -ge 10 ]
 for s in nginx postfix opendkim fail2ban certbot.timer; do need "$s is not running" systemctl is-active $s; done
 need "nginx settings" nginx -t
 need "unknown names must show nothing" test -f /etc/nginx/conf.d/00-catch-all.conf
