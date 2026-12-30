@@ -28,10 +28,12 @@ echo "select username from mailbox where domain='$domain' order by 1" | sql > "$
 docker exec -u root "$dove" install -d -o vmail -g vmail -m 700 /var/vmail/_move "$copy"
 one() { # saved without this server's own encryption, so the next server can read it
   docker exec "$dove" doveadm -o plugin/mail_crypt_save_version=0 -o mail_fsync=never backup -u "$1" "maildir:$copy/$1" < /dev/null || exit 255
-  docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" -f tab fetch -u "$1" 'mailbox guid' all < /dev/null | tail -n +2 | sed "s/^/$1\t/"
+  docker exec "$dove" doveadm -o "mail_location=maildir:$copy/$1" -f tab fetch -u "$1" 'mailbox guid' all < /dev/null | tail -n +2 | sed "s/^/$1\t/" > "$lists/$1"
 }
 export -f one
-(umask 077; xargs -P 4 -I{} bash -c 'one {}' < "$work/users" | sort > "$work/now")
+export lists=$work/lists; mkdir -m 700 "$lists"
+xargs -P 4 -I{} bash -c 'one {}' < "$work/users"
+(umask 077; cat "$lists"/* | sort > "$work/now")
 if [ "${4:-}" = late ]; then comm -13 "$keep/seen" "$work/now" > "$work/late"; else cp "$work/now" "$keep/seen"; : > "$work/late"; fi
 if grep -rqaP '^CRYPTED\x03\x07' "$here" --include='*' -m1; then echo "STOP some emails are still encrypted"; exit 1; fi
 (umask 077; tar -C "$here" --listed-incremental="$keep/snar" -cf "$work/mail.tar" .; tar -C "$work" -czf "$pack" rows.sql shape users mail.tar late now)

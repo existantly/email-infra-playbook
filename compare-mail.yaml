@@ -1,0 +1,37 @@
+# Read only. Compares a moved domain email by email. Needs: domain, old_ip, new_ip
+- name: Compare both servers
+  hosts: "{{ old_ip }},{{ new_ip }}"
+  become: true
+  gather_facts: false
+  vars: {list: "/tmp/list-{{ domain }}"}
+  tasks:
+    - ansible.builtin.assert: {that: "domain is match('^[a-z0-9.-]+$')"}
+    - block:
+        - name: List
+          ansible.builtin.script: "files/list_mail.sh {{ domain }} {{ list }} {{ ansible_user }}"
+          args: {executable: /bin/bash}
+        - name: Collect
+          become: false
+          no_log: true
+          ansible.builtin.fetch: {src: "{{ list }}", dest: "{{ list }}-{{ inventory_hostname }}", flat: true}
+        - name: Compare
+          run_once: true
+          delegate_to: localhost
+          become: false
+          ansible.builtin.shell: |
+            export LC_ALL=C; o={{ list }}-{{ old_ip }}; n={{ list }}-{{ new_ip }}
+            k() { awk -F'\t' '{print $1 "\t" $3}' "$1" | sort; }
+            k $o > $o.k; k $n > $n.k
+            echo "COMPARE old $(wc -l < $o), new $(wc -l < $n), only on old $(comm -23 $o.k $n.k | wc -l), only on new $(comm -13 $o.k $n.k | wc -l), twice on old $(uniq -d $o.k | wc -l), twice on new $(uniq -d $n.k | wc -l)"
+            echo "COMPARE only on old, by folder: $(comm -23 $o.k $n.k | awk -F'\t' 'NR==FNR{m[$1 FS $2]=1;next} ($1 FS $3) in m {print $2}' - $o | sort | uniq -c | sort -rn | head -5 | tr -s ' \n' ' ')"
+            echo "COMPARE only on new, by folder: $(comm -13 $o.k $n.k | awk -F'\t' 'NR==FNR{m[$1 FS $2]=1;next} ($1 FS $3) in m {print $2}' - $n | sort | uniq -c | sort -rn | head -5 | tr -s ' \n' ' ')"
+          args: {executable: /bin/bash}
+          register: out
+      always:
+        - ansible.builtin.file: {path: "{{ list }}", state: absent}
+        - run_once: true
+          delegate_to: localhost
+          become: false
+          ansible.builtin.shell: "rm -f {{ list }}-*"
+    - run_once: true
+      ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
