@@ -1,0 +1,11 @@
+# Read only. Everything that should be the same on every mail server, side by side. Needs: nothing
+- name: Are the mail servers set up the same
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script: files/server_same.sh
+      register: out
+      changed_when: false
+      failed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
