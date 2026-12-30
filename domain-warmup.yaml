@@ -1,0 +1,15 @@
+# Read only. Warmup emails arriving for a domain, by hour today, and whether anything was refused. Needs: domain=
+- name: Warmup arriving for a domain
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.shell: |
+        d=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep dovecot-mailcow | head -1)
+        docker exec "$d" sh -c 'doveadm user "*@{{ domain }}" | while read u; do doveadm -f tab fetch -u "$u" "date.received mailbox" mailbox PVFolder since 1d </dev/null 2>/dev/null | sed 1d; doveadm -f tab fetch -u "$u" "date.received mailbox" mailbox INBOX since 1d </dev/null 2>/dev/null | sed 1d; done' | awk -F'\t' '{k=substr($1,6,8); c[k" "$2]++} END{for(i in c) print "HOUR",i,c[i]}' | sort | tail -14
+        echo "HOUR server clock now $(date '+%m-%d %H:%M'), dovecot clock $(docker exec "$d" date '+%m-%d %H:%M')"
+        docker logs --since 20m "$d" 2>&1 | grep -F '@{{ domain }}' | grep -iE 'error|warning|failed' | cut -c1-160 | sort | uniq -c | sort -rn | head -5 | sed 's/^/HOUR problem /'
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
