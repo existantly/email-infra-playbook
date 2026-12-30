@@ -1,0 +1,10 @@
+# Read only. What sits in the warmup folder and how much is over 60 days old. Needs: nothing
+- name: Look in the warmup folder
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script: files/warmup_look.sh
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
