@@ -1,0 +1,18 @@
+# Read only. What happened today to the emails a few mailboxes sent. Needs: senders = "a@x.com b@x.com"
+- name: Follow the emails of a few mailboxes (read only)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.shell: |
+        s="{{ senders | regex_replace('[^a-z0-9@. _-]', '') }}"
+        log() { if [ -f /var/log/mail.log ]; then tail -c 700000000 /var/log/mail.log; else docker logs --since 30h "$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep postfix-mailcow | grep -v tls | head -1)" 2>&1; fi; }
+        log | LC_ALL=C awk -v list="$s" '
+          BEGIN { n = split(list, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+          /from=</ { if (match($0, /from=<[^>]*>/)) { f = substr($0, RSTART + 6, RLENGTH - 7); if (f in want) { if ($0 ~ /reject/) { c[f " | REJECT " substr($0, index($0, "reject"), 200)]++ } else if (match($0, /[ :][0-9A-Za-z]+: from=</)) { id = substr($0, RSTART + 1, RLENGTH - 9); own[id] = f } } } }
+          /status=/ { if (match($0, /[ :][0-9A-Za-z]+: to=</)) { id = substr($0, RSTART + 1, RLENGTH - 7); if (id in own) { r = $0; sub(/.*relay=/, "", r); sub(/,.*/, "", r); t = $0; sub(/.*status=/, "", t); gsub(/<[^>]*>/, "X", t); gsub(/[0-9a-f-]{20,}/, "ID", t); gsub(/[0-9]{6,}/, "N", t); c[own[id] " | " substr(r, 1, 50) " | " substr(t, 1, 190)]++ } } }
+          END { for (k in c) print c[k], k }' | sort -k2 | cut -c1-330 | head -60
+      args: {executable: /bin/bash}
+      register: out
+      changed_when: false
+    - ansible.builtin.debug: {msg: "{{ out.stdout_lines }}"}
